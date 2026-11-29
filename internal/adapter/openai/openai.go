@@ -30,13 +30,12 @@ func newClient(timeout time.Duration) *http.Client {
 
 // newStreamClient 构造流式 httpClient：只限制"响应头首字节"耗时，不设总超时，
 // 避免长流式会话被 Client.Timeout 在整个响应体读取中计时而误杀。
+// Transport 按 headerTimeout 分档复用连接池，避免每条流都新建 Transport。
 func newStreamClient(headerTimeout time.Duration) *http.Client {
 	if headerTimeout <= 0 {
 		headerTimeout = 60 * time.Second
 	}
-	tr := outbound.Transport()
-	tr.ResponseHeaderTimeout = headerTimeout
-	return &http.Client{Transport: tr} // 无总超时：长流依赖 ctx 取消 + 响应体空闲超时
+	return &http.Client{Transport: outbound.StreamTransport(headerTimeout)} // 无总超时：长流依赖 ctx 取消 + 响应体空闲超时
 }
 
 // idleReadCloser 在响应体上叠加"空闲超时"：超过 d 无任何字节读到则关闭底层连接。
