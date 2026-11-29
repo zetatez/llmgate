@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { channelsApi, logsApi, portalApi, usersApi } from '../api'
 import type { RequestLog, User } from '../api'
@@ -9,7 +9,6 @@ const props = defineProps<{
   compact?: boolean
   dense?: boolean
   fill?: boolean
-  channelId?: number | null
 }>()
 const isUser = computed(() => props.scope === 'user')
 const compact = computed(() => !!props.compact)
@@ -34,8 +33,6 @@ function fmtTime(ts: number) {
   if (!ts) return '-'
   const d = new Date(ts * 1000)
   const p = (n: number) => String(n).padStart(2, '0')
-  // 窄栏里省略年份，仍保留日期与秒
-  if (compact.value) return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
@@ -68,12 +65,12 @@ function resetFilters() {
   load()
 }
 
-// 窄栏模式：固定最近 100 条，不传筛选参数、不查总数
+// 窄栏模式：固定最近 100 条（跨渠道），不传筛选参数、不查总数。
+// 列与 Logs 页完全一致，便于对照排查。
 async function loadLatest() {
   loading.value = true
   try {
     const params: Record<string, string | number> = { limit: 100, offset: 0 }
-    if (props.channelId) params.channel_id = props.channelId
     list.value = isUser.value ? await portalApi.logs(params as any) : await logsApi.list(params)
   } finally {
     loading.value = false
@@ -124,29 +121,12 @@ async function clearCooldowns() {
   }
 }
 
-// Channels 页选中渠道时锁定过滤；清空选择（null）则回到全部渠道
-watch(
-  () => props.channelId,
-  () => {
-    if (compact.value) {
-      load()
-      return
-    }
-    const next = props.channelId ?? ''
-    if (channelFilter.value === next) return
-    channelFilter.value = next
-    page.value = 1
-    load()
-  },
-)
-
 onMounted(async () => {
   // 窄栏模式没有筛选控件，无需额外加载渠道/用户列表
   if (compact.value) {
     await load()
     return
   }
-  if (props.channelId) channelFilter.value = props.channelId
   await Promise.all([load(), loadFilters()])
 })
 </script>
@@ -225,15 +205,14 @@ onMounted(async () => {
       :empty-text="compact ? 'No requests yet' : undefined"
       class="log-table"
     >
-      <el-table-column label="Time" :width="compact ? 130 : 165" class-name="nowrap">
+      <el-table-column label="Time" width="165" class-name="nowrap">
         <template #default="{ row }">{{ fmtTime(row.created_at) }}</template>
       </el-table-column>
-      <el-table-column v-if="compact" prop="display_model" label="Model" min-width="130" show-overflow-tooltip />
-      <el-table-column v-else prop="display_model" label="Model" width="200" show-overflow-tooltip />
+      <el-table-column prop="display_model" label="Model" width="200" show-overflow-tooltip />
       <el-table-column v-if="!isUser" label="User" min-width="120" show-overflow-tooltip>
         <template #default="{ row }">{{ row.user_name || '—' }}</template>
       </el-table-column>
-      <el-table-column label="Channel" :width="compact ? undefined : 120" :min-width="compact ? 120 : undefined" show-overflow-tooltip>
+      <el-table-column label="Channel" width="120" show-overflow-tooltip>
         <template #default="{ row }">{{ row.channel_name || `#${row.channel_id}` }}</template>
       </el-table-column>
       <el-table-column label="Upstream" min-width="160" show-overflow-tooltip>
@@ -241,14 +220,11 @@ onMounted(async () => {
           {{ row.channel_name ? `${row.channel_name}/${row.upstream_model}` : row.upstream_model || '—' }}
         </template>
       </el-table-column>
-      <el-table-column v-if="compact" label="Tokens" min-width="120" class-name="nowrap" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.total_tokens }} ({{ row.prompt_tokens }} / {{ row.completion_tokens }})</template>
-      </el-table-column>
-      <el-table-column v-else label="Tokens" width="90" class-name="nowrap" show-overflow-tooltip>
+      <el-table-column label="Tokens" width="90" class-name="nowrap" show-overflow-tooltip>
         <template #default="{ row }">{{ row.total_tokens }}</template>
       </el-table-column>
-      <el-table-column prop="latency_ms" label="Latency (ms)" :width="compact ? 130 : 100" class-name="nowrap" />
-      <el-table-column label="Status" :width="compact ? 78 : 90">
+      <el-table-column prop="latency_ms" label="Latency (ms)" width="100" class-name="nowrap" />
+      <el-table-column label="Status" width="90">
         <template #default="{ row }">
           <el-tag :type="row.status === 'success' ? 'success' : 'danger'" size="small">{{ row.status }}</el-tag>
         </template>

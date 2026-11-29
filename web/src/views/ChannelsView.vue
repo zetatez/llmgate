@@ -405,7 +405,7 @@ onMounted(async () => {
   } catch {
     return // 列表加载失败时保持未选中，显示占位卡片
   }
-  // 首次加载后默认选中第一个渠道，Keys 面板与日志过滤随之就位
+  // 首次加载后默认选中第一个渠道，Keys 面板随之就位
   await nextTick()
   const first = list.value[0]
   if (!first || selected.value) return
@@ -590,7 +590,6 @@ onMounted(async () => {
           fill
           :scope="scope"
           compact
-          :channel-id="selected?.id ?? null"
         />
       </div>
     </div>
