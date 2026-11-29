@@ -100,6 +100,13 @@ func SOCKSForTest() proxy.Dialer {
 	return socksDialer
 }
 
+// tlsHandshakeTimeout 限制 TLS 握手耗时。
+//
+// 代理链路正常时握手只需 0.1–0.6s，但代理切换节点（URLTest）时会短暂吊住连接，
+// 直到超时才失败。默认 10s 会让每次抖动放大成 10s 无响应；配合 router 的同渠道重试，
+// 取 5s：正常情况余量 10 倍，抖动时单渠道最坏耗时与旧的"单次 10s"持平。
+const tlsHandshakeTimeout = 5 * time.Second
+
 // newTransport 构造带连接池的上游 Transport；headerTimeout>0 时限制响应头耗时（流式）。
 func newTransport(headerTimeout time.Duration) *http.Transport {
 	tr := &http.Transport{
@@ -107,7 +114,7 @@ func newTransport(headerTimeout time.Duration) *http.Transport {
 		MaxIdleConns:          256,
 		MaxIdleConnsPerHost:   64,
 		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
+		TLSHandshakeTimeout:   tlsHandshakeTimeout,
 		ExpectContinueTimeout: 1 * time.Second,
 		ResponseHeaderTimeout: headerTimeout,
 	}

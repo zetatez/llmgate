@@ -461,6 +461,72 @@ func TestForwardChatBodyReadFailed(t *testing.T) {
 	}
 }
 
+// 代理/链路瞬时抖动：同一渠道先失败后成功，应重试而不是直接判整条渠道不可用。
+func TestForwardChatNetworkRetrySucceeds(t *testing.T) {
+	r := newTB(t)
+	calls := 0
+	a := &wireAdapter{name: "fc-flaky",
+		do: func(adapter.BaseChannel, string, *adapter.Request) (*adapter.Response, error) {
+			calls++
+			if calls == 1 {
+				return nil, errors.New("net/http: TLS handshake timeout")
+			}
+			return resp(200, `{"ok":true}`, "application/json"), nil
+		},
+		stream: func(adapter.BaseChannel, string, *adapter.Request) (io.ReadCloser, error) {
+			return nil, errors.New("n/a")
+		},
+	}
+	runAdapter(t, a)
+	chID := r.ch("flaky", "http://stub-flaky", "fc-flaky", 0, 1)
+	r.route(chID, "m", "m", 0, 1)
+	r.key(chID, "k")
+	rt := r.router()
+	res, err := rt.ForwardChat(context.Background(), []byte(`{"model":"m"}`), "m", "/p", nil)
+	if err != nil {
+		t.Fatalf("retry should recover transient network failure: %v", err)
+	}
+	if res.StatusCode != 200 || calls != 2 {
+		t.Fatalf("expect 200 after retry, got status=%d calls=%d", res.StatusCode, calls)
+	}
+	if rt.pen.ChPenalized(chID) {
+		t.Fatal("recovered channel should not be cooled down")
+	}
+}
+
+func TestForwardChatStreamNetworkRetrySucceeds(t *testing.T) {
+	r := newTB(t)
+	calls := 0
+	a := &wireAdapter{name: "fs-flaky",
+		do: func(adapter.BaseChannel, string, *adapter.Request) (*adapter.Response, error) {
+			return nil, errors.New("n/a")
+		},
+		stream: func(adapter.BaseChannel, string, *adapter.Request) (io.ReadCloser, error) {
+			calls++
+			if calls == 1 {
+				return nil, errors.New("net/http: TLS handshake timeout")
+			}
+			return io.NopCloser(strings.NewReader("data: {\"c\":\"hi\"}\n\n")), nil
+		},
+	}
+	runAdapter(t, a)
+	chID := r.ch("sflaky", "http://stub-sflaky", "fs-flaky", 0, 1)
+	r.route(chID, "m", "m", 0, 1)
+	r.key(chID, "k")
+	rt := r.router()
+	sr, err := rt.ForwardChatStream(context.Background(), []byte(`{"model":"m"}`), "m", "/p", nil)
+	if err != nil {
+		t.Fatalf("stream retry should recover: %v", err)
+	}
+	sr.Stream.Close()
+	if calls != 2 || !strings.Contains(string(sr.Buffered), "data:") {
+		t.Fatalf("expect success on 2nd attempt, calls=%d", calls)
+	}
+	if rt.pen.ChPenalized(chID) {
+		t.Fatal("recovered channel should not be cooled down")
+	}
+}
+
 func TestForwardChatNoCandidate(t *testing.T) {
 	r := newTB(t)
 	rt := r.router()

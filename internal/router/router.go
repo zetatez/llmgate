@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math/rand"
 	"net/http"
 	"strings"
@@ -32,6 +33,13 @@ var ErrChannelBusy = errors.New("all channels are temporarily cooling down for t
 // ErrNetworkExhausted 表示所有候选渠道都因纯网络故障（未收到任何 HTTP 响应）失败：
 // 同样是临时性 → 503+Retry-After，让客户端退避重试而不是立刻撞同一坏渠道。
 var ErrNetworkExhausted = errors.New("all channels failed due to network errors, please retry shortly")
+
+// networkExhausted 记录最后一次上游错误后返回 ErrNetworkExhausted。
+// 日志里保留 lastErr，便于区分"代理/握手失败"与"上游响应头超时"。
+func networkExhausted(displayModel string, attempts int, lastErr error) error {
+	log.Printf("router: network exhausted model=%s attempts=%d last=%v", displayModel, attempts, lastErr)
+	return ErrNetworkExhausted
+}
 
 // protoUnsupportedMarker 上游 400 响应体中标识"模型不支持当前调用协议"的字段类型。
 // 属于确定性、模型级持久错误（如模型只支持 Responses/Claude 协议却被发到 chat/completions）。
@@ -81,6 +89,35 @@ const (
 	failThreshold = 6
 	failWindow    = 30 * time.Second
 )
+
+// networkRetryPerChannel 纯网络故障（拨号失败 / TLS 握手超时 / 连接中断）通常由代理或链路
+// 瞬时抖动引起，而不是上游本身故障：同一渠道在本次请求内允许重试一次，仍失败才排除。
+// 上游已返回 HTTP 状态码（4xx/5xx）不适用，按原有逻辑立刻故障转移/透传。
+const networkRetryPerChannel = 2
+
+// networkRetryBackoff 网络失败后的短退避，避免立刻重撞同一个抖动窗口。
+const networkRetryBackoff = 200 * time.Millisecond
+
+// countNetworkFail 记录并返回该渠道在本次请求内的网络失败次数。
+func countNetworkFail(fails map[int64]int, chID int64) int {
+	fails[chID]++
+	return fails[chID]
+}
+
+// pauseBeforeRetry 在重试前短暂等待；客户端取消时返回 false。
+func pauseBeforeRetry(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
 
 // Router 持有路由所需依赖。
 type Router struct {
@@ -761,6 +798,7 @@ func (r *Router) ForwardChat(ctx context.Context, requestBody []byte, displayMod
 
 	excludedCh := map[int64]bool{}
 	failedKeys := map[int64]bool{}
+	networkFails := map[int64]int{}
 	var lastErr error
 	lastNetworkErr := false // 最近一次失败是否为纯网络故障（未收到 HTTP 响应）
 	// 模型级"协议不支持"错误：确定性、永久性，透传给客户端停止其无谓重试
@@ -808,10 +846,17 @@ func (r *Router) ForwardChat(ctx context.Context, requestBody []byte, displayMod
 			if cerr := ctx.Err(); cerr != nil {
 				return nil, fmt.Errorf("request cancelled: %w", cerr)
 			}
-			// 网络错误/超时：冷却该渠道（连接级故障对所有 Key 一致）
+			// 网络错误/超时：连接级故障对所有 Key 一致
 			networkAttempts++
 			lastNetworkErr = true
 			lastErr = fmt.Errorf("channel %s: %v", cand.Channel.Name, err)
+			// 代理/链路瞬时抖动：同渠道重试，未达上限前不排除渠道、不计入冷却。
+			if countNetworkFail(networkFails, cand.Channel.ID) < networkRetryPerChannel {
+				if !pauseBeforeRetry(ctx, networkRetryBackoff) {
+					return nil, fmt.Errorf("request cancelled: %w", ctx.Err())
+				}
+				continue
+			}
 			r.recordChannelFail(&cand.Channel, 0)
 			excludedCh[cand.Channel.ID] = true
 			if networkAttempts >= maxNetworkAttempts {
@@ -829,6 +874,12 @@ func (r *Router) ForwardChat(ctx context.Context, requestBody []byte, displayMod
 			networkAttempts++
 			lastNetworkErr = true
 			lastErr = fmt.Errorf("channel %s: %v", cand.Channel.Name, err)
+			if countNetworkFail(networkFails, cand.Channel.ID) < networkRetryPerChannel {
+				if !pauseBeforeRetry(ctx, networkRetryBackoff) {
+					return nil, fmt.Errorf("request cancelled: %w", ctx.Err())
+				}
+				continue
+			}
 			r.recordChannelFail(&cand.Channel, 0)
 			excludedCh[cand.Channel.ID] = true
 			if networkAttempts >= maxNetworkAttempts {
@@ -943,7 +994,7 @@ func (r *Router) ForwardChat(ctx context.Context, requestBody []byte, displayMod
 	if networkAttempts > 0 {
 		if lastNetworkErr {
 			// 全部候选都死于纯网络故障（无任何 HTTP 响应）：临时性，客户端应退避重试。
-			return nil, ErrNetworkExhausted
+			return nil, networkExhausted(displayModel, networkAttempts, lastErr)
 		}
 		return nil, lastErr
 	}
@@ -980,6 +1031,7 @@ func (r *Router) ForwardChatStream(ctx context.Context, requestBody []byte, disp
 	}
 	excludedCh := map[int64]bool{}
 	failedKeys := map[int64]bool{}
+	networkFails := map[int64]int{}
 	var lastErr error
 	lastNetworkErr := false // 最近一次失败是否为纯网络故障（未收到 HTTP 响应）
 	// 模型级"协议不支持"错误：确定性、永久性，透传给客户端停止其无谓重试
@@ -1028,10 +1080,16 @@ func (r *Router) ForwardChatStream(ctx context.Context, requestBody []byte, disp
 			}
 			var se *adapter.StatusError
 			if !errors.As(err, &se) {
-				// 网络/连接失败
+				// 网络/连接失败：代理/链路瞬时抖动时同渠道重试，未达上限前不排除渠道。
 				networkAttempts++
 				lastNetworkErr = true
 				lastErr = fmt.Errorf("channel %s: %v", cand.Channel.Name, err)
+				if countNetworkFail(networkFails, cand.Channel.ID) < networkRetryPerChannel {
+					if !pauseBeforeRetry(ctx, networkRetryBackoff) {
+						return nil, fmt.Errorf("request cancelled: %w", ctx.Err())
+					}
+					continue
+				}
 				r.recordChannelFail(&cand.Channel, 0)
 				excludedCh[cand.Channel.ID] = true
 				if networkAttempts >= maxNetworkAttempts {
@@ -1133,6 +1191,12 @@ func (r *Router) ForwardChatStream(ctx context.Context, requestBody []byte, disp
 			networkAttempts++
 			lastNetworkErr = true
 			lastErr = fmt.Errorf("channel %s: stream died before first event: %v", cand.Channel.Name, firstErr)
+			if countNetworkFail(networkFails, cand.Channel.ID) < networkRetryPerChannel {
+				if !pauseBeforeRetry(ctx, networkRetryBackoff) {
+					return nil, fmt.Errorf("request cancelled: %w", ctx.Err())
+				}
+				continue
+			}
 			r.recordChannelFail(&cand.Channel, 0)
 			excludedCh[cand.Channel.ID] = true
 			if networkAttempts >= maxNetworkAttempts {
@@ -1157,7 +1221,7 @@ func (r *Router) ForwardChatStream(ctx context.Context, requestBody []byte, disp
 	if networkAttempts > 0 {
 		if lastNetworkErr {
 			// 全部候选都死于纯网络故障（无任何 HTTP 响应）：临时性，客户端应退避重试。
-			return nil, ErrNetworkExhausted
+			return nil, networkExhausted(displayModel, networkAttempts, lastErr)
 		}
 		return nil, lastErr
 	}
