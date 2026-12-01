@@ -986,6 +986,39 @@ func TestRevealKeyAdmin(t *testing.T) {
 	}
 }
 
+func TestKeyListMasks(t *testing.T) {
+	a := newApp(t)
+	r := newRouter(a, nil)
+	tok := testAdminToken
+
+	w := do(r, http.MethodPost, basePath+"/channels",
+		`{"name":"c","base_url":"http://x","keys":["AK1234567890:SK8765432109","sk-plain-abcdef"]}`, tok, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("create = %d, body=%s", w.Code, w.Body.String())
+	}
+	var created struct {
+		Data struct {
+			ID int64 `json:"id"`
+		} `json:"data"`
+	}
+	decodeBody(t, w, &created)
+
+	var kl struct {
+		Data []keyView `json:"data"`
+	}
+	decodeBody(t, do(r, http.MethodGet, basePath+"/channels/"+fmt.Sprint(created.Data.ID)+"/keys", "", tok, ""), &kl)
+	if len(kl.Data) != 2 {
+		t.Fatalf("keys = %+v", kl.Data)
+	}
+	// 列表接口直接返回 AK/SK 掩码：界面展示不再依赖按需拉取明文
+	if !kl.Data[0].HasAK || kl.Data[0].AKMasked != "AK12••••7890" || kl.Data[0].SKMasked != "SK87••••2109" {
+		t.Fatalf("pair key masks = %+v", kl.Data[0])
+	}
+	if kl.Data[1].HasAK || kl.Data[1].AKMasked != "" || kl.Data[1].SKMasked != "sk-p••••cdef" {
+		t.Fatalf("plain key masks = %+v", kl.Data[1])
+	}
+}
+
 func TestUpdateKeyClearsPenalty(t *testing.T) {
 	a := newApp(t)
 	gin.SetMode(gin.TestMode)

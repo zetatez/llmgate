@@ -44,6 +44,19 @@ func decryptKeySecret(a *app.App, enc string) (keySecretView, error) {
 	return splitKeySecret(plain), nil
 }
 
+// maskSecret 返回明文的掩码（保留首尾各 4 位；空串返回空串）。
+// 密钥通常为 ASCII，按字节截取即可；过短的值整体掩码，避免泄露。
+func maskSecret(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if len(s) <= 10 {
+		return "••••"
+	}
+	return s[:4] + "••••" + s[len(s)-4:]
+}
+
 // decode 将请求体解析到 dst，失败返回 false（已写响应）。
 func decode(c *gin.Context, dst any) bool {
 	if err := c.ShouldBindJSON(dst); err != nil {

@@ -291,6 +291,9 @@ type userKeyView struct {
 	Remark      string `json:"remark"`
 	Masked      string `json:"masked"`
 	KeyTail     string `json:"key_tail"`
+	HasAK       bool   `json:"has_ak"`
+	AKMasked    string `json:"ak_masked"`
+	SKMasked    string `json:"sk_masked"`
 	Enabled     int    `json:"enabled"`
 	Weight      int    `json:"weight"`
 	LastUsedAt  int64  `json:"last_used_at"`
@@ -330,12 +333,19 @@ func userListKeys(a *app.App) gin.HandlerFunc {
 		}
 		out := make([]userKeyView, 0, len(keys))
 		for _, k := range keys {
-			out = append(out, userKeyView{
+			v := userKeyView{
 				ID: k.ID, ChannelID: k.ChannelID, ChannelName: names[k.ChannelID],
 				Name: k.Name, Source: k.Source, Remark: k.Remark,
 				Masked: "sk-****", KeyTail: a.KeyTail(k.APIKeyEnc), Enabled: k.Enabled, Weight: k.Weight,
 				LastUsedAt: k.LastUsedAt, CreatedAt: k.CreatedAt,
-			})
+			}
+			if plain, err := a.Secret.Decrypt(k.APIKeyEnc); err == nil {
+				parts := splitKeySecret(plain)
+				v.HasAK = parts.AK != ""
+				v.AKMasked = maskSecret(parts.AK)
+				v.SKMasked = maskSecret(parts.SK)
+			}
+			out = append(out, v)
 		}
 		c.JSON(http.StatusOK, gin.H{"data": out})
 	}

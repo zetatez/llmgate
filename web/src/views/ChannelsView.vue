@@ -198,7 +198,7 @@ const keys = ref<ChannelKeyItem[]>([])
 const keyFilter = ref('')
 const statusFilter = ref<'all' | 'enabled' | 'disabled'>('all')
 const keysLoading = ref(false)
-// 明文只在需要时取一次，按 key id 缓存，AK/SK 两列共用同一次请求
+// 明文只在复制时取一次，按 key id 缓存；列表里的 AK/SK 展示直接用后端返回的掩码
 const keySecrets = ref<Record<number, { key: string; ak: string; sk: string }>>({})
 
 // 渠道表固定 5 行：紧凑样式下行高 28px、表头 32px（见下方 .channel-table 规则）。
@@ -231,6 +231,7 @@ function toKeyItem(k: UserKey): ChannelKeyItem {
   return {
     id: k.id, channel_id: k.channel_id, user_id: myID.value, owner_name: 'You',
     name: k.name, source: k.source, remark: k.remark, masked: k.masked, key_tail: k.key_tail,
+    has_ak: k.has_ak, ak_masked: k.ak_masked, sk_masked: k.sk_masked,
     enabled: k.enabled, effective_enabled: k.enabled === 1 && channelOn ? 1 : 0, weight: 1, last_used_at: k.last_used_at,
   }
 }
@@ -265,13 +266,12 @@ async function toggleKey(k: ChannelKeyItem) {
 
 const { copied, copy } = useCopy()
 
-// 掩码展示：保留首尾各 4 位，长密钥不撑开列宽
-function maskSecret(s: string | undefined): string {
-  if (!s) return '—'
-  return s.length <= 10 ? '••••' : `${s.slice(0, 4)}••••${s.slice(-4)}`
+// 掩码展示：列表接口已返回 AK/SK 的掩码，展示不再依赖按需拉取明文
+function displaySecret(s: string | undefined): string {
+  return s && s.trim() ? s : '—'
 }
 
-// 每行只取一次明文（后端按首个冒号拆成 ak / sk），缓存后两个按钮都命中
+// 每行只取一次明文（后端按首个冒号拆成 ak / sk），复制 AK/SK 共用缓存
 async function loadKeySecret(k: ChannelKeyItem): Promise<{ key: string; ak: string; sk: string } | null> {
   const cached = keySecrets.value[k.id]
   if (cached) return cached
@@ -324,41 +324,51 @@ async function removeKey(k: ChannelKeyItem) {
 }
 
 // Edit account (name/remark, replace secret, enable, weight, owner)
-const editKeyDialog = reactive({ visible: false, id: 0, name: '', remark: '', key: '', enabled: 1, weight: 1, user_id: 0, busy: false })
+const editKeyDialog = reactive({ visible: false, id: 0, name: '', remark: '', ak: '', sk: '', enabled: 1, weight: 1, user_id: 0, busy: false })
 
 function openEditKey(k: ChannelKeyItem) {
   Object.assign(editKeyDialog, {
-    visible: true, id: k.id, name: k.name, remark: k.remark, key: '', enabled: k.enabled, weight: k.weight, user_id: k.user_id || 0, busy: false,
+    visible: true, id: k.id, name: k.name, remark: k.remark, ak: '', sk: '', enabled: k.enabled, weight: k.weight, user_id: k.user_id || 0, busy: false,
   })
 }
 
 async function submitEditKey() {
+  const ak = editKeyDialog.ak.trim()
+  const sk = editKeyDialog.sk.trim()
+  // AK/SK 要么一起重录，要么都留空保持原密钥；只填 AK 无法确定 SK，拒绝。
+  if (ak && !sk) { ElMessage.warning('Please enter the SK as well when replacing the AK'); return }
   editKeyDialog.busy = true
   try {
     const d: any = { name: editKeyDialog.name, remark: editKeyDialog.remark, enabled: editKeyDialog.enabled, weight: +editKeyDialog.weight || 1, user_id: editKeyDialog.user_id || 0 }
-    const newKey = editKeyDialog.key.trim()
-    if (newKey) d.key = newKey
+    if (sk) d.key = composeSecret(ak, sk)
     if (isUser.value) {
       delete d.user_id
       await portalApi.updateKey(editKeyDialog.id, d)
     } else {
       await channelsApi.updateKey(editKeyDialog.id, d)
     }
-    ElMessage.success(newKey ? 'Saved (secret replaced)' : 'Saved')
+    ElMessage.success(sk ? 'Saved (secret replaced)' : 'Saved')
     editKeyDialog.visible = false
     await loadKeys()
   } catch (e: any) { ElMessage.error(e?.response?.data?.error || 'Failed to save') } finally { editKeyDialog.busy = false }
 }
 
 // Add key
-const addDialog = reactive({ visible: false, mode: 'single' as 'single' | 'batch', name: '', remark: '', key: '', batchText: '', busy: false })
+const addDialog = reactive({ visible: false, mode: 'single' as 'single' | 'batch', name: '', remark: '', ak: '', sk: '', batchText: '', busy: false })
+
+// 录入时 AK/SK 分开填：AK 可选，填了就按 "AK:SK" 存储（后端按首个冒号拆分）。
+function composeSecret(ak: string, sk: string): string {
+  const a = ak.trim()
+  const s = sk.trim()
+  return a ? `${a}:${s}` : s
+}
 
 function openAdd(mode: 'single' | 'batch' = 'single') {
-  Object.assign(addDialog, { visible: true, mode, name: '', remark: '', key: '', batchText: '', busy: false })
+  Object.assign(addDialog, { visible: true, mode, name: '', remark: '', ak: '', sk: '', batchText: '', busy: false })
 }
 
 function resetAddForm() {
-  addDialog.name = ''; addDialog.remark = ''; addDialog.key = ''
+  addDialog.name = ''; addDialog.remark = ''; addDialog.ak = ''; addDialog.sk = ''
 }
 
 async function submitAdd() {
@@ -367,8 +377,8 @@ async function submitAdd() {
   try {
     const entries: Array<{ name?: string; remark?: string; key: string }> = []
     if (addDialog.mode === 'single') {
-      if (!addDialog.key.trim()) { ElMessage.warning('Please enter the key'); return }
-      entries.push({ name: addDialog.name, remark: addDialog.remark, key: addDialog.key.trim() })
+      if (!addDialog.sk.trim()) { ElMessage.warning('Please enter the SK'); return }
+      entries.push({ name: addDialog.name, remark: addDialog.remark, key: composeSecret(addDialog.ak, addDialog.sk) })
     } else {
       const lines = parseKeyLines(addDialog.batchText)
       if (!lines.length) { ElMessage.warning('Nothing to add'); return }
@@ -538,16 +548,16 @@ onMounted(async () => {
             <el-table-column label="AK" width="190" show-overflow-tooltip>
               <template #default="{ row }">
                 <div class="token-cell">
-                  <code :class="{ dim: !row.key_tail }">{{ keySecrets[row.id] ? maskSecret(keySecrets[row.id].ak) : row.masked + row.key_tail }}</code>
-                  <el-button link type="primary" size="small" @click="copyPart(row, 'ak')">{{ copied === row.id + ':ak' ? 'copied' : 'Copy' }}</el-button>
+                  <code :class="{ dim: !row.has_ak }">{{ displaySecret(row.ak_masked) }}</code>
+                  <el-button v-if="row.has_ak" link type="primary" size="small" @click="copyPart(row, 'ak')">{{ copied === row.id + ':ak' ? 'copied' : 'Copy' }}</el-button>
                 </div>
               </template>
             </el-table-column>
             <el-table-column label="SK" width="190" show-overflow-tooltip>
               <template #default="{ row }">
                 <div class="token-cell">
-                  <code :class="{ dim: !row.key_tail }">{{ keySecrets[row.id] ? maskSecret(keySecrets[row.id].sk) : '••••' + row.key_tail }}</code>
-                  <el-button link type="primary" size="small" @click="copyPart(row, 'sk')">{{ copied === row.id + ':sk' ? 'copied' : 'Copy' }}</el-button>
+                  <code :class="{ dim: !row.key_tail }">{{ displaySecret(row.sk_masked) }}</code>
+                  <el-button v-if="row.key_tail" link type="primary" size="small" @click="copyPart(row, 'sk')">{{ copied === row.id + ':sk' ? 'copied' : 'Copy' }}</el-button>
                 </div>
               </template>
             </el-table-column>
@@ -647,7 +657,8 @@ onMounted(async () => {
           <el-form label-width="80px">
             <el-form-item label="Name"><el-input v-model="addDialog.name" placeholder="e.g. main / backup" /></el-form-item>
             <el-form-item label="Remark"><el-input v-model="addDialog.remark" placeholder="e.g. expires end of year" /></el-form-item>
-            <el-form-item label="Key" required><el-input v-model="addDialog.key" autocomplete="off" placeholder="sk-... or AK:SK (both go in this one field)" /></el-form-item>
+            <el-form-item label="AK"><el-input v-model="addDialog.ak" autocomplete="off" placeholder="Access Key（可选，填了就按 AK:SK 保存）" /></el-form-item>
+            <el-form-item label="SK" required><el-input v-model="addDialog.sk" autocomplete="off" placeholder="Secret Key / sk-...（必填）" /></el-form-item>
           </el-form>
           <el-button type="primary" :loading="addDialog.busy" @click="submitAdd">Add</el-button>
         </el-tab-pane>
@@ -663,8 +674,11 @@ onMounted(async () => {
       <el-form label-width="90px">
         <el-form-item label="Name"><el-input v-model="editKeyDialog.name" placeholder="e.g. main / backup" /></el-form-item>
         <el-form-item label="Remark"><el-input v-model="editKeyDialog.remark" placeholder="e.g. expires end of year" /></el-form-item>
-            <el-form-item label="Secret">
-          <el-input v-model="editKeyDialog.key" type="password" show-password autocomplete="new-password" name="llmgate-key-secret" placeholder="Leave empty to keep current; AK:SK goes in this field" />
+        <el-form-item label="New AK">
+          <el-input v-model="editKeyDialog.ak" autocomplete="new-password" name="llmgate-key-ak" placeholder="留空则保留原 AK（与 SK 一起重录）" />
+        </el-form-item>
+        <el-form-item label="New SK">
+          <el-input v-model="editKeyDialog.sk" type="password" show-password autocomplete="new-password" name="llmgate-key-secret" placeholder="留空则保留原 SK" />
         </el-form-item>
         <el-form-item v-if="!isUser" label="Owner">
           <el-select v-model="editKeyDialog.user_id" style="width: 100%">

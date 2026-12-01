@@ -29,6 +29,9 @@ export interface ChannelKeyItem {
   remark: string
   masked: string
   key_tail: string
+  has_ak: boolean
+  ak_masked: string
+  sk_masked: string
   enabled: number
   effective_enabled: number
   weight: number
@@ -146,6 +149,9 @@ export interface UserKey {
   remark: string
   masked: string
   key_tail: string
+  has_ak: boolean
+  ak_masked: string
+  sk_masked: string
   enabled: number
   weight: number
   last_used_at: number

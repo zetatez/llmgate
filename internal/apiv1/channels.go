@@ -446,6 +446,9 @@ type keyView struct {
 	Remark           string `json:"remark"`     // 备注
 	Masked           string `json:"masked"`
 	KeyTail          string `json:"key_tail"`          // 明文末 4 位（辨认用）
+	HasAK            bool   `json:"has_ak"`            // 是否为 AK:SK 形式（AK 部分非空）
+	AKMasked         string `json:"ak_masked"`         // AK 部分掩码（无 AK 时为空）
+	SKMasked         string `json:"sk_masked"`         // SK 部分掩码
 	Enabled          int    `json:"enabled"`           // Key 自身状态（独立管理）
 	EffectiveEnabled int    `json:"effective_enabled"` // 有效状态 = 渠道启用 && Key 启用
 	Weight           int    `json:"weight"`
@@ -453,8 +456,17 @@ type keyView struct {
 }
 
 func toKeyView(a *app.App, k *models.ChannelKey) keyView {
-	return keyView{ID: k.ID, ChannelID: k.ChannelID, UserID: k.UserID, Name: k.Name, Source: k.Source, Remark: k.Remark,
+	v := keyView{ID: k.ID, ChannelID: k.ChannelID, UserID: k.UserID, Name: k.Name, Source: k.Source, Remark: k.Remark,
 		Masked: "sk-****", KeyTail: a.KeyTail(k.APIKeyEnc), Enabled: k.Enabled, Weight: k.Weight, LastUsedAt: k.LastUsedAt}
+	// 列表直接给出 AK/SK 的掩码，界面无需再为展示去拉明文，
+	// 避免"复制 SK 后 AK 变成 —"这类因按需加载导致的显示跳变。
+	if plain, err := a.Secret.Decrypt(k.APIKeyEnc); err == nil {
+		parts := splitKeySecret(plain)
+		v.HasAK = parts.AK != ""
+		v.AKMasked = maskSecret(parts.AK)
+		v.SKMasked = maskSecret(parts.SK)
+	}
+	return v
 }
 
 func listKeys(a *app.App) gin.HandlerFunc {
