@@ -113,6 +113,20 @@ func UpdateUser(db *sql.DB, u *models.User) error {
 	return nil
 }
 
+// ResetUserCallsBalance 把用户的调用余额重置为 0：
+// 保留 calls_spent/calls_earned 历史统计，只调整基准偏移 base_calls，
+// 使 balance = earned - spent + base 归零（与迁移 021 的做法一致）。
+func ResetUserCallsBalance(db *sql.DB, id int64) error {
+	res, err := db.Exec(`UPDATE users SET base_calls = calls_spent - calls_earned, updated_at=? WHERE id=?`, models.Now(), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("user %d not found", id)
+	}
+	return nil
+}
+
 // SetUserPassword 更新用户密码哈希（改密用）。
 func SetUserPassword(db *sql.DB, id int64, hash string) error {
 	res, err := db.Exec(`UPDATE users SET password_hash=?, updated_at=? WHERE id=?`, hash, models.Now(), id)

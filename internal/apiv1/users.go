@@ -17,6 +17,7 @@ func RegisterUserRoutes(g *gin.RouterGroup, a *app.App) {
 	g.POST("", createUser(a))
 	g.PUT("/:id", updateUser(a))
 	g.DELETE("/:id", deleteUser(a))
+	g.POST("/:id/calls/reset", resetUserCalls(a))
 
 	g.GET("/:id/token", adminGetUserToken(a))
 	g.PUT("/:id/token", adminUpsertUserToken(a))
@@ -255,6 +256,27 @@ func deleteUser(a *app.App) gin.HandlerFunc {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"data": "deleted"})
+	}
+}
+
+// resetUserCalls 把用户的 Calls balance 归零（管理员操作）。
+// 只调整基准偏移，历史 calls_spent / calls_earned 统计保持不变。
+func resetUserCalls(a *app.App) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := parseID(c, "id")
+		if !ok {
+			return
+		}
+		if err := store.ResetUserCallsBalance(a.DB, id); err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			return
+		}
+		u, err := store.GetUser(a.DB, id)
+		if err != nil || u == nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"data": toUserView(a, u)})
 	}
 }
 

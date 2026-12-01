@@ -128,3 +128,50 @@ func TestApplyUsage(t *testing.T) {
 		t.Fatalf("platform usage billing = %+v", got)
 	}
 }
+
+func TestResetUserCallsBalance(t *testing.T) {
+	db := setupDB(t)
+	u := &models.User{Name: "ledger", TokenHash: "h-ledger", Status: 1}
+	id, err := CreateUser(db, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 消耗 3 次、贡献 1 次 → 余额 = 1 - 3 + base(0) = -2
+	if err := ApplyUsage(db, id, 0, 10, 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyUsage(db, id, 0, 10, 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyUsage(db, id, id, 10, 5); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := GetUser(db, id)
+	if bal := got.CallsEarned - got.CallsSpent + got.BaseCalls; bal != -2 {
+		t.Fatalf("pre-reset balance = %d (%+v)", bal, got)
+	}
+
+	if err := ResetUserCallsBalance(db, id); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	got, _ = GetUser(db, id)
+	if bal := got.CallsEarned - got.CallsSpent + got.BaseCalls; bal != 0 {
+		t.Fatalf("balance after reset = %d, want 0", bal)
+	}
+	// 历史统计保留，仅基准偏移改变。
+	if got.CallsSpent != 3 || got.CallsEarned != 1 {
+		t.Fatalf("history should be preserved: %+v", got)
+	}
+	// 重置后继续消耗仍能正确累计。
+	if err := ApplyUsage(db, id, 0, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = GetUser(db, id)
+	if bal := got.CallsEarned - got.CallsSpent + got.BaseCalls; bal != -1 {
+		t.Fatalf("balance after post-reset usage = %d, want -1", bal)
+	}
+
+	if err := ResetUserCallsBalance(db, 99999); err == nil {
+		t.Fatal("reset on missing user should fail")
+	}
+}

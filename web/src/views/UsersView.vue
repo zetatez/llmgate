@@ -45,16 +45,13 @@ const loading = ref(false)
 const days = ref(7)
 // lifetime：按 users 表累计计数器展示；range：按所选时间范围从 request_logs 聚合
 const mode = ref<'lifetime' | 'range'>('lifetime')
+// 两个表格各自独立搜索与分页（admin 上下堆叠显示；user 只有用量表）
 const search = ref('')
-// 账号管理表本地分页（仅 admin），与用量表共用同一次列表结果
+const usageSearch = ref('')
 const peoplePage = ref(1)
 const peopleSize = ref(10)
-// admin 页级分栏：账号管理与用量各占整页，默认停在 Users；user 只有用量视图
-const adminTab = ref<'users' | 'usage'>('users')
-const activeTab = computed({
-  get: () => (isUser.value ? 'usage' : adminTab.value),
-  set: (v) => { if (!isUser.value) adminTab.value = v as 'users' | 'usage' },
-})
+const usagePage = ref(1)
+const usageSize = ref(10)
 
 // 网关 Base URL：当前域名 + 本机全部 IP（供不同网络的客户端选择）
 const gatewayURLs = ref<string[]>([])
@@ -164,7 +161,7 @@ const rows = computed<Row[]>(() => {
 })
 
 const filteredRows = computed(() => {
-  const q = search.value.trim().toLowerCase()
+  const q = usageSearch.value.trim().toLowerCase()
   if (!q) return rows.value
   return rows.value.filter((r) => r.username.toLowerCase().includes(q) || (r.name || '').toLowerCase().includes(q))
 })
@@ -182,11 +179,22 @@ const pagedPeople = computed(() => {
   return filteredPeople.value.slice(start, start + peopleSize.value)
 })
 
+const pagedUsage = computed(() => {
+  const start = (usagePage.value - 1) * usageSize.value
+  return filteredRows.value.slice(start, start + usageSize.value)
+})
+
 watch(search, () => { peoplePage.value = 1 })
 // 列表变短（删除用户）或改每页条数后把页码夹回有效范围
 watch([filteredPeople, peopleSize], () => {
   const maxPage = Math.max(1, Math.ceil(filteredPeople.value.length / peopleSize.value))
   if (peoplePage.value > maxPage) peoplePage.value = maxPage
+})
+
+watch(usageSearch, () => { usagePage.value = 1 })
+watch([filteredRows, usageSize, mode, days], () => {
+  const maxPage = Math.max(1, Math.ceil(filteredRows.value.length / usageSize.value))
+  if (usagePage.value > maxPage) usagePage.value = maxPage
 })
 
 const totals = computed(() => {
@@ -226,6 +234,8 @@ function modelRows(r: Row): UserModelUsage[] {
 // ---------- 区间图表 ----------
 const chartEl = ref<HTMLDivElement>()
 let chart: echarts.ECharts | null = null
+// 窄屏不锁定半页布局，表格回到自身高度（height 属性置空）
+const narrow = ref(false)
 
 const modelAgg = computed(() => {
   const m = new Map<string, { tokens: number; requests: number }>()
@@ -240,8 +250,7 @@ const modelAgg = computed(() => {
 
 async function renderChart() {
   await nextTick()
-  // admin 的图表在隐藏的用量页里，切到该页时再初始化，避免 0 尺寸画布
-  if (mode.value !== 'range' || !chartEl.value || !modelAgg.value.length || (!isUser.value && adminTab.value !== 'usage')) {
+  if (mode.value !== 'range' || !chartEl.value || !modelAgg.value.length) {
     chart?.dispose()
     chart = null
     return
@@ -275,11 +284,11 @@ async function renderChart() {
 }
 
 function onResize() {
+  narrow.value = window.innerWidth <= 900
   chart?.resize()
 }
 
 watch(mode, () => renderChart())
-watch(adminTab, () => renderChart())
 
 // ---------- 令牌 / 账号管理 ----------
 const { copied, copy } = useCopy()
@@ -370,6 +379,21 @@ async function remove(r: Row) {
   } catch (e: any) { ElMessage.error(e?.response?.data?.error || 'Failed to delete') }
 }
 
+// 重置用户调用余额为 0（保留 spent/earned 历史，仅调整基准偏移）
+async function resetCallsBalance(r: Row) {
+  try {
+    await ElMessageBox.confirm(
+      `Reset calls balance of "${r.username}" to 0? Spent/earned history is kept; only the balance baseline is adjusted.`,
+      'Reset calls balance', { type: 'warning' },
+    )
+  } catch { return }
+  try {
+    const u = await usersApi.resetCalls(r.id)
+    r.calls_balance = u.calls_balance
+    ElMessage.success('Calls balance reset to 0')
+  } catch (e: any) { ElMessage.error(e?.response?.data?.error || 'Failed to reset') }
+}
+
 async function createUserToken(r: Row) {
   try {
     const t = await usersApi.upsertToken(r.id, { expires_in_days: 0 })
@@ -425,6 +449,7 @@ async function openDetails(r: Row) {
 
 onMounted(async () => {
   await Promise.all([loadAll(), loadGatewayBase()])
+  onResize()
   window.addEventListener('resize', onResize)
 })
 onBeforeUnmount(() => {
@@ -434,9 +459,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div>
+  <div class="users-page">
     <!-- 网关接入信息：单行，超长时横向滚动 -->
-    <div class="base-line mb">
+    <div class="base-line">
       <span class="base-label">Base URL</span>
       <div class="base-values">
         <template v-for="(u, i) in gatewayURLs" :key="u">
@@ -448,180 +473,185 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- admin：账号管理与用量分为两个页级标签，各自占满页面；user 复用用量页并隐藏标签栏 -->
-    <el-tabs v-model="activeTab" class="admin-tabs" :class="{ 'is-user': isUser }">
-      <el-tab-pane v-if="!isUser" label="Users" name="users">
-        <el-card shadow="never">
-          <template #header>
-            <div class="head">
-              <span>Users</span>
-              <div class="head-actions">
-                <el-input v-model="search" placeholder="Search user" clearable size="small" class="search" />
-                <el-button type="primary" size="small" @click="openCreateUser">Add User</el-button>
-              </div>
+    <!-- admin：账号管理与用量各占半页，上下堆叠；user 仅保留用量区块 -->
+    <el-card v-if="!isUser" shadow="never" class="fill-card">
+      <template #header>
+        <div class="head">
+          <span>Users</span>
+          <div class="head-actions">
+            <el-input v-model="search" placeholder="Search user" clearable size="small" class="search" />
+            <el-button type="primary" size="small" @click="openCreateUser">Add User</el-button>
+          </div>
+        </div>
+      </template>
+      <el-table v-loading="loading" :data="pagedPeople" size="small" row-key="id" :height="narrow ? undefined : '100%'" empty-text="No users yet. Click Add User to create an account.">
+        <el-table-column type="index" label="#" width="50" :index="(i: number) => (peoplePage - 1) * peopleSize + i + 1" />
+        <el-table-column label="User" min-width="200">
+          <template #default="{ row }">
+            <div class="u-name">{{ row.username }}</div>
+            <div v-if="row.name && row.name !== row.username" class="u-sub">{{ row.name }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="remark" label="Remark" min-width="120" show-overflow-tooltip />
+        <el-table-column label="API_KEY" min-width="240">
+          <template #default="{ row }">
+            <div v-if="row.has_token" class="token-cell">
+              <el-tooltip :content="`expires: ${fmtDateTime(row.token_expires_at, 'never')}`" placement="top">
+                <code class="key">sk-****{{ row.token_tail }}</code>
+              </el-tooltip>
+              <el-button link type="primary" size="small" @click="copyUserToken(row)">{{ copied === 'user:' + row.id ? 'copied' : 'copy' }}</el-button>
+              <el-button link type="warning" size="small" @click="rotateUserToken(row)">refresh</el-button>
+            </div>
+            <el-button v-else link type="primary" size="small" @click="createUserToken(row)">Create</el-button>
+          </template>
+        </el-table-column>
+        <el-table-column label="Status" width="90">
+          <template #default="{ row }">
+            <el-switch :model-value="row.status === 1" @change="toggleUserStatus(row)" />
+          </template>
+        </el-table-column>
+        <el-table-column label="Joined" width="110">
+          <template #default="{ row }">{{ fmtDate(row.created_at) }}</template>
+        </el-table-column>
+        <el-table-column label="Actions" width="180" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="openDetails(row)">Details</el-button>
+            <el-button link type="primary" size="small" @click="openEdit(row)">Edit</el-button>
+            <el-button link type="danger" size="small" @click="remove(row)">Delete</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-pagination
+        v-model:current-page="peoplePage"
+        v-model:page-size="peopleSize"
+        :page-sizes="[10, 20, 50]"
+        :total="filteredPeople.length"
+        layout="total, sizes, prev, pager, next"
+        size="small"
+        class="pager"
+      />
+    </el-card>
+
+    <!-- 用量：admin 为用户计的令牌/请求；user 为成员/账期视图 -->
+    <el-card shadow="never" class="fill-card">
+      <template #header>
+        <div class="head">
+          <span>{{ isUser ? 'Members & usage' : 'Token usage' }}</span>
+          <div class="toolbar">
+            <el-input v-model="usageSearch" :placeholder="isUser ? 'Search member' : 'Search user'" clearable size="small" class="search" />
+            <el-radio-group v-model="mode" size="small">
+              <el-radio-button value="lifetime">Lifetime</el-radio-button>
+              <el-radio-button value="range">Range</el-radio-button>
+            </el-radio-group>
+            <el-radio-group v-if="mode === 'range'" v-model="days" size="small" @change="loadUsage">
+              <el-radio-button :value="1">Today</el-radio-button>
+              <el-radio-button :value="7">7 days</el-radio-button>
+              <el-radio-button :value="30">30 days</el-radio-button>
+              <el-radio-button :value="0">All</el-radio-button>
+            </el-radio-group>
+          </div>
+        </div>
+      </template>
+      <!-- admin lifetime 视图不再显示汇总来源提示；user 视图与 admin 区间视图保留原有说明 -->
+      <div v-if="isUser || mode === 'range'" class="usage-meta">
+        <span class="hint">{{ isUser
+          ? (mode === 'lifetime' ? 'Lifetime totals from member accounts.' : 'Aggregated from request logs in the selected range.')
+          : 'Per user, from request logs in the selected range.' }}</span>
+      </div>
+      <!-- 汇总卡片仅用于 user 的成员/账期视图；admin 这里只看每用户数字 -->
+      <div v-if="isUser" class="mt">
+        <UsageSummary :items="summaryItems" />
+      </div>
+      <el-table v-loading="loading" :data="pagedUsage" size="small" row-key="id" :row-class-name="rowClass" :height="narrow ? undefined : '100%'" :empty-text="isUser ? 'No members yet' : 'No usage yet'">
+        <el-table-column v-if="mode === 'range'" type="expand">
+          <template #default="{ row }">
+            <div class="expand-wrap">
+              <el-table v-if="modelRows(row).length" :data="modelRows(row)" size="small" style="width: 100%">
+                <el-table-column prop="model" label="Model" min-width="200" show-overflow-tooltip />
+                <el-table-column prop="requests" label="Requests" width="100" align="right" />
+                <el-table-column label="Upload / Download" width="200" align="right">
+                  <template #default="{ row: m }">{{ humanNum(m.prompt_tokens) }} / {{ humanNum(m.completion_tokens) }}</template>
+                </el-table-column>
+                <el-table-column label="Total" width="110" align="right">
+                  <template #default="{ row: m }">{{ humanNum(m.total_tokens) }}</template>
+                </el-table-column>
+              </el-table>
+              <el-empty v-else description="No usage in this range" :image-size="40" />
             </div>
           </template>
-          <el-table v-loading="loading" :data="pagedPeople" size="small" row-key="id">
-            <el-table-column type="index" label="#" width="50" :index="(i: number) => (peoplePage - 1) * peopleSize + i + 1" />
-            <el-table-column label="User" min-width="200">
-              <template #default="{ row }">
-                <div class="u-name">{{ row.username }}</div>
-                <div v-if="row.name && row.name !== row.username" class="u-sub">{{ row.name }}</div>
-              </template>
-            </el-table-column>
-            <el-table-column prop="remark" label="Remark" min-width="120" show-overflow-tooltip />
-            <el-table-column label="API_KEY" min-width="240">
-              <template #default="{ row }">
-                <div v-if="row.has_token" class="token-cell">
-                  <el-tooltip :content="`expires: ${fmtDateTime(row.token_expires_at, 'never')}`" placement="top">
-                    <code class="key">sk-****{{ row.token_tail }}</code>
-                  </el-tooltip>
-                  <el-button link type="primary" size="small" @click="copyUserToken(row)">{{ copied === 'user:' + row.id ? 'copied' : 'copy' }}</el-button>
-                  <el-button link type="warning" size="small" @click="rotateUserToken(row)">refresh</el-button>
-                </div>
-                <el-button v-else link type="primary" size="small" @click="createUserToken(row)">Create</el-button>
-              </template>
-            </el-table-column>
-            <el-table-column label="Status" width="90">
-              <template #default="{ row }">
-                <el-switch :model-value="row.status === 1" @change="toggleUserStatus(row)" />
-              </template>
-            </el-table-column>
-            <el-table-column label="Joined" width="110">
-              <template #default="{ row }">{{ fmtDate(row.created_at) }}</template>
-            </el-table-column>
-            <el-table-column label="Actions" width="180" fixed="right">
-              <template #default="{ row }">
-                <el-button link type="primary" size="small" @click="openDetails(row)">Details</el-button>
-                <el-button link type="primary" size="small" @click="openEdit(row)">Edit</el-button>
-                <el-button link type="danger" size="small" @click="remove(row)">Delete</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-          <el-pagination
-            v-model:current-page="peoplePage"
-            v-model:page-size="peopleSize"
-            :page-sizes="[10, 20, 50]"
-            :total="filteredPeople.length"
-            layout="total, sizes, prev, pager, next"
-            size="small"
-            class="pager"
-          />
-          <el-empty v-if="!loading && !filteredPeople.length" description="No users yet. Click Add User to create an account." />
-        </el-card>
-      </el-tab-pane>
-
-      <el-tab-pane label="Token usage" name="usage">
-
-        <!-- 用量：admin 为用户计的令牌/请求；user 为成员/账期视图 -->
-        <el-card shadow="never" :class="{ mt: isUser }">
-          <template #header>
-            <div class="head">
-              <span>{{ isUser ? 'Members & usage' : 'Token usage' }}</span>
-              <div class="toolbar">
-                <el-radio-group v-model="mode" size="small">
-                  <el-radio-button value="lifetime">Lifetime</el-radio-button>
-                  <el-radio-button value="range">Range</el-radio-button>
-                </el-radio-group>
-                <el-radio-group v-if="mode === 'range'" v-model="days" size="small" @change="loadUsage">
-                  <el-radio-button :value="1">Today</el-radio-button>
-                  <el-radio-button :value="7">7 days</el-radio-button>
-                  <el-radio-button :value="30">30 days</el-radio-button>
-                  <el-radio-button :value="0">All</el-radio-button>
-                </el-radio-group>
-              </div>
+        </el-table-column>
+        <el-table-column type="index" label="#" width="50" :index="(i: number) => (usagePage - 1) * usageSize + i + 1" />
+        <el-table-column :label="isUser ? 'Member' : 'User'" min-width="200">
+          <template #default="{ row }">
+            <div class="member">
+              <span class="u">{{ row.username }}</span>
+              <span v-if="isUser && row.isMe" class="you">you</span>
             </div>
+            <div v-if="row.name && row.name !== row.username" class="sub">{{ row.name }}</div>
+            <div class="bar"><div class="bar-inner" :style="{ width: sharePercent(row) + '%' }"></div></div>
           </template>
-          <!-- admin lifetime 视图不再显示汇总来源提示；user 视图与 admin 区间视图保留原有说明 -->
-          <div v-if="isUser || mode === 'range'" class="usage-meta">
-            <span class="hint">{{ isUser
-              ? (mode === 'lifetime' ? 'Lifetime totals from member accounts.' : 'Aggregated from request logs in the selected range.')
-              : 'Per user, from request logs in the selected range.' }}</span>
-            <el-input v-if="isUser" v-model="search" placeholder="Search member" clearable size="small" class="search" />
-          </div>
-          <!-- 汇总卡片仅用于 user 的成员/账期视图；admin 这里只看每用户数字 -->
-          <div v-if="isUser" class="mt">
-            <UsageSummary :items="summaryItems" />
-          </div>
-          <el-table v-loading="loading" :data="filteredRows" size="small" row-key="id" :row-class-name="rowClass">
-            <el-table-column v-if="mode === 'range'" type="expand">
-              <template #default="{ row }">
-                <div class="expand-wrap">
-                  <el-table v-if="modelRows(row).length" :data="modelRows(row)" size="small" style="width: 100%">
-                    <el-table-column prop="model" label="Model" min-width="200" show-overflow-tooltip />
-                    <el-table-column prop="requests" label="Requests" width="100" align="right" />
-                    <el-table-column label="Upload / Download" width="200" align="right">
-                      <template #default="{ row: m }">{{ humanNum(m.prompt_tokens) }} / {{ humanNum(m.completion_tokens) }}</template>
-                    </el-table-column>
-                    <el-table-column label="Total" width="110" align="right">
-                      <template #default="{ row: m }">{{ humanNum(m.total_tokens) }}</template>
-                    </el-table-column>
-                  </el-table>
-                  <el-empty v-else description="No usage in this range" :image-size="40" />
-                </div>
-              </template>
-            </el-table-column>
-            <el-table-column type="index" label="#" width="50" />
-            <el-table-column :label="isUser ? 'Member' : 'User'" min-width="200">
-              <template #default="{ row }">
-                <div class="member">
-                  <span class="u">{{ row.username }}</span>
-                  <span v-if="isUser && row.isMe" class="you">you</span>
-                </div>
-                <div v-if="row.name && row.name !== row.username" class="sub">{{ row.name }}</div>
-                <div class="bar"><div class="bar-inner" :style="{ width: sharePercent(row) + '%' }"></div></div>
-              </template>
-            </el-table-column>
-            <el-table-column v-if="isUser" label="API_KEY" min-width="200">
-              <template #default="{ row }">
-                <div v-if="row.has_token && row.isMe" class="token-cell">
-                  <el-tooltip :content="`expires: ${fmtDateTime(row.token_expires_at, 'never')}`" placement="top">
-                    <code class="key">sk-****{{ row.token_tail }}</code>
-                  </el-tooltip>
-                  <el-button link type="primary" size="small" @click="copyUserToken(row)">{{ copied === 'user:' + row.id ? 'copied' : 'copy' }}</el-button>
-                  <el-button link type="warning" size="small" @click="rotateUserToken(row)">refresh</el-button>
-                </div>
-                <span v-else class="dim">—</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="Joined" width="110">
-              <template #default="{ row }">{{ fmtDate(row.created_at) }}</template>
-            </el-table-column>
-            <el-table-column label="Requests" width="100" align="right">
-              <template #default="{ row }">{{ humanNum(mode === 'lifetime' ? row.calls_spent : row.requests) }}</template>
-            </el-table-column>
-            <el-table-column label="Upload / Download" width="150" align="right">
-              <template #default="{ row }">{{ humanNum(mode === 'lifetime' ? row.in_spent : row.prompt) }} / {{ humanNum(mode === 'lifetime' ? row.out_spent : row.completion) }}</template>
-            </el-table-column>
-            <el-table-column label="Share" width="80" align="right">
-              <template #default="{ row }">{{ sharePercent(row).toFixed(1) }}%</template>
-            </el-table-column>
-            <el-table-column label="Calls balance" width="140" align="right">
-              <template #default="{ row }">
-                <span :class="{ neg: row.calls_balance < 0 }">{{ row.calls_balance }}</span>
-                <div class="sub">spent {{ row.calls_spent }} · earned {{ row.calls_earned }}</div>
-              </template>
-            </el-table-column>
-            <el-table-column label="Overdraft" width="110" align="right">
-              <template #default="{ row }">{{ row.debt_floor_calls }} calls</template>
-            </el-table-column>
-            <el-table-column v-if="isUser" label="Status" width="90">
-              <template #default="{ row }">
-                <el-tag :type="row.status === 1 ? 'success' : 'info'" size="small">{{ row.status === 1 ? 'Enabled' : 'Disabled' }}</el-tag>
-              </template>
-            </el-table-column>
-          </el-table>
-          <el-empty v-if="!loading && !filteredRows.length" :description="isUser ? 'No members yet' : 'No usage yet'" />
-        </el-card>
+        </el-table-column>
+        <el-table-column v-if="isUser" label="API_KEY" min-width="200">
+          <template #default="{ row }">
+            <div v-if="row.has_token && row.isMe" class="token-cell">
+              <el-tooltip :content="`expires: ${fmtDateTime(row.token_expires_at, 'never')}`" placement="top">
+                <code class="key">sk-****{{ row.token_tail }}</code>
+              </el-tooltip>
+              <el-button link type="primary" size="small" @click="copyUserToken(row)">{{ copied === 'user:' + row.id ? 'copied' : 'copy' }}</el-button>
+              <el-button link type="warning" size="small" @click="rotateUserToken(row)">refresh</el-button>
+            </div>
+            <span v-else class="dim">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="Joined" width="110">
+          <template #default="{ row }">{{ fmtDate(row.created_at) }}</template>
+        </el-table-column>
+        <el-table-column label="Requests" width="100" align="right">
+          <template #default="{ row }">{{ humanNum(mode === 'lifetime' ? row.calls_spent : row.requests) }}</template>
+        </el-table-column>
+        <el-table-column label="Upload / Download" width="150" align="right">
+          <template #default="{ row }">{{ humanNum(mode === 'lifetime' ? row.in_spent : row.prompt) }} / {{ humanNum(mode === 'lifetime' ? row.out_spent : row.completion) }}</template>
+        </el-table-column>
+        <el-table-column label="Share" width="80" align="right">
+          <template #default="{ row }">{{ sharePercent(row).toFixed(1) }}%</template>
+        </el-table-column>
+        <el-table-column label="Calls balance" width="180" align="right">
+          <template #default="{ row }">
+            <span :class="{ neg: row.calls_balance < 0 }">{{ row.calls_balance }}</span>
+            <div class="sub">spent {{ row.calls_spent }} · earned {{ row.calls_earned }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="Overdraft" width="110" align="right">
+          <template #default="{ row }">{{ row.debt_floor_calls }} calls</template>
+        </el-table-column>
+        <el-table-column v-if="isUser" label="Status" width="90">
+          <template #default="{ row }">
+            <el-tag :type="row.status === 1 ? 'success' : 'info'" size="small">{{ row.status === 1 ? 'Enabled' : 'Disabled' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="!isUser" label="Actions" width="100" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="resetCallsBalance(row)">Reset</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-pagination
+        v-model:current-page="usagePage"
+        v-model:page-size="usageSize"
+        :page-sizes="[10, 20, 50]"
+        :total="filteredRows.length"
+        layout="total, sizes, prev, pager, next"
+        size="small"
+        class="pager"
+      />
+    </el-card>
 
-        <el-card v-if="mode === 'range' && modelAgg.length" shadow="never" class="mt">
-          <template #header>
-            <div class="head"><span>Top Models</span><span class="hint">tokens in range</span></div>
-          </template>
-          <div ref="chartEl" style="height: 300px"></div>
-        </el-card>
-      </el-tab-pane>
-    </el-tabs>
+    <el-card v-if="mode === 'range' && modelAgg.length" shadow="never" class="fill-card top-models">
+      <template #header>
+        <div class="head"><span>Top Models</span><span class="hint">tokens in range</span></div>
+      </template>
+      <div ref="chartEl" style="height: 300px"></div>
+    </el-card>
 
     <el-dialog v-model="dialog.visible" title="Add User" width="440px">
       <el-form label-width="120px">
@@ -725,40 +755,51 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* 上下布局：页面高度锁定为视口减去顶栏(32px)与 main 上下内边距(2×16px) = 64px；
+   Users 与 Token usage 各占一半，表格在卡片内部滚动，分页固定底部 */
+.users-page { display: flex; flex-direction: column; gap: 12px; height: calc(100vh - 64px); min-height: 560px; }
+.fill-card { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.fill-card :deep(.el-card__header) { flex: 0 0 auto; }
+.fill-card :deep(.el-card__body) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.fill-card :deep(.el-table) { flex: 1 1 auto; min-height: 0; }
+.fill-card .pager { flex: 0 0 auto; }
+/* Top Models 图表卡片按内容高度，不参与上下平分 */
+.top-models { flex: 0 0 auto; }
 .head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
 .head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .usage-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-.pager { display: flex; justify-content: flex-end; margin-top: 12px; }
-.hint { font-size: 12px; color: var(--ll-muted); }
-.base-line { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; font-size: 12px; color: var(--ll-muted); min-width: 0; }
+.pager { display: flex; justify-content: flex-end; margin-top: 8px; }
+.hint { font-size: 11.5px; color: var(--ll-muted); }
+.base-line { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; font-size: 11.5px; color: var(--ll-muted); min-width: 0; }
 .base-label { font-weight: 600; color: var(--ll-muted); white-space: nowrap; }
 .base-values { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; min-width: 0; }
 .base-values .base { white-space: nowrap; }
 .sep { color: var(--ll-muted); }
 .dim { color: var(--ll-muted); }
-.tip { font-size: 12px; color: var(--ll-muted); margin-left: 8px; }
+.tip { font-size: 11.5px; color: var(--ll-muted); margin-left: 8px; }
 .mb { margin-bottom: 10px; }
 .mt { margin-top: 14px; }
 .ml { margin-left: 8px; }
 .base { background: var(--ll-soft); border-radius: 4px; padding: 1px 8px; color: var(--el-color-primary); }
-.key { font-size: 12px; background: var(--ll-soft); border-radius: 4px; padding: 1px 8px; }
+.key { font-size: 11.5px; background: var(--ll-soft); border-radius: 4px; padding: 1px 8px; }
 .token-cell { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .token-cell code { background: var(--ll-soft); border-radius: 4px; padding: 1px 8px; }
 .u-name { font-weight: 600; color: var(--ll-ink); }
-.u-sub { font-size: 12px; color: var(--ll-muted); margin-top: 1px; }
+.u-sub { font-size: 11.5px; color: var(--ll-muted); margin-top: 1px; }
 .search { width: 240px; }
 .member { display: flex; align-items: center; gap: 8px; }
 .u { font-weight: 600; color: var(--ll-ink); }
-.you { font-size: 10px; padding: 0 5px; border-radius: 4px; background: rgba(138, 144, 160, .22); color: var(--el-color-primary-dark-2); }
-.sub { font-size: 11px; color: var(--ll-muted); }
+.you { font-size: 9.5px; padding: 0 5px; border-radius: 4px; background: rgba(138, 144, 160, .22); color: var(--el-color-primary-dark-2); }
+.sub { font-size: 10.5px; color: var(--ll-muted); }
 .bar { height: 4px; border-radius: 2px; background: var(--ll-soft); margin-top: 5px; overflow: hidden; max-width: 260px; }
 .bar-inner { height: 100%; border-radius: 2px; background: linear-gradient(90deg, #a8aebc, #6b7280); }
 .neg { color: #c9808a; }
 .expand-wrap { padding: 8px 16px 12px; }
-.admin-tabs { --el-tabs-header-height: 32px; }
-.admin-tabs :deep(.el-tabs__header) { margin-bottom: 10px; }
-.admin-tabs :deep(.el-tabs__item) { font-size: 13px; padding: 0 12px; }
-.admin-tabs.is-user :deep(.el-tabs__header) { display: none; }
 :deep(.me-row) { background: rgba(138, 144, 160, .10); }
+/* 窄屏：取消视口锁定，页面自然流动，表格恢复为自身高度 */
+@media (max-width: 900px) {
+  .users-page { height: auto; min-height: 0; }
+  .fill-card { flex: 0 0 auto; overflow: visible; }
+}
 </style>

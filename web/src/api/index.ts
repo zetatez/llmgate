@@ -43,6 +43,7 @@ export const usersApi = {
     adminApi.post<DataEnvelope<User>>('/users', d).then(unwrap),
   update: (id: number, d: Partial<User> & { password?: string }) => adminApi.put<DataEnvelope<User>>(`/users/${id}`, d).then(unwrap),
   remove: (id: number) => adminApi.delete(`/users/${id}`),
+  resetCalls: (id: number) => adminApi.post<DataEnvelope<User>>(`/users/${id}/calls/reset`, {}).then(unwrap),
   token: (id: number) => adminApi.get<DataEnvelope<UserToken>>(`/users/${id}/token`).then(unwrap),
   upsertToken: (id: number, d: { name?: string; expires_in_days?: number }) =>
     adminApi.put<DataEnvelope<UserToken>>(`/users/${id}/token`, d).then(unwrap),
