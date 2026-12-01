@@ -55,17 +55,19 @@ type Channel struct {
 
 // ChannelKey 是渠道下的一个 API Key。
 type ChannelKey struct {
-	ID         int64  `json:"id"`
-	ChannelID  int64  `json:"channel_id"`
-	UserID     int64  `json:"user_id"` // 归属用户；0 = 管理员/全局 Key
-	Name       string `json:"name"`    // Key 备注名，便于区分管理
-	Source     string `json:"source"`  // 来源（如官网/中转/朋友）
-	Remark     string `json:"remark"`  // 备注
-	APIKeyEnc  string `json:"-"`       // AES-GCM 加密后的 hex
-	Enabled    int    `json:"enabled"`
-	Weight     int    `json:"weight"`
-	LastUsedAt int64  `json:"last_used_at"`
-	CreatedAt  int64  `json:"created_at"`
+	ID          int64  `json:"id"`
+	ChannelID   int64  `json:"channel_id"`
+	UserID      int64  `json:"user_id"` // 归属用户；0 = 管理员/全局 Key
+	Name        string `json:"name"`    // Key 备注名，便于区分管理
+	Source      string `json:"source"`  // 来源（如官网/中转/朋友）
+	Remark      string `json:"remark"`  // 备注
+	APIKeyEnc   string `json:"-"`       // AES-GCM 加密后的 hex
+	AKEnc       string `json:"-"`       // AES-GCM 加密后的 Access Key（可空；SK 仍存 APIKeyEnc）
+	SecretSplit int    `json:"-"`       // 1 = AK/SK 已分开存储；0 = 旧版合并 "AK:SK"
+	Enabled     int    `json:"enabled"`
+	Weight      int    `json:"weight"`
+	LastUsedAt  int64  `json:"last_used_at"`
+	CreatedAt   int64  `json:"created_at"`
 }
 
 // ModelRoute 定义对外模型名到上游渠道的映射。

@@ -116,12 +116,16 @@ llmgate/
  | id           | int  | PK                              |
  | channel_id   | int  | FK → channels                   |
  | user_id      | int  | Key 归属用户；0 = 管理员/全局   |
- | api_key_enc  | blob | AES-256-GCM 加密的 Key          |
+ | api_key_enc  | blob | AES-256-GCM 加密的 SK           |
+ | ak_enc       | blob | AES-256-GCM 加密的 AK（可空）   |
+ | secret_split | int  | 1 = AK/SK 已分开存；0 = 旧版合并 "AK:SK"（读取时按首个冒号拆分） |
  | enabled      | bool | 是否参与使用                    |
  | weight       | int  | 池内轮换权重                    |
  | last_used_at | time | 最近使用时间                    |
 
 > 网关按请求用户过滤：只使用 `channel_keys.user_id = 请求用户` 的 Key（BYOK 隔离）。
+> 录入接口同时接受 `sk` + 可选 `ak`，以及旧版 `key`（`AK:SK` 或纯 SK）；启动时把 `secret_split=0`
+> 的历史行幂等拆分回填，读取侧保留拆分回退，回填未完成也不影响取值。
 
 ### model_routes（对外模型名 → 渠道映射）
  | 字段           | 类型   | 说明                           |

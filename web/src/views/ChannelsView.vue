@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { channelsApi, portalApi, syncApi, usersApi } from '../api'
-import type { Channel, ChannelKeyItem, User, UserChannel, UserKey } from '../api'
+import type { Channel, ChannelKeyItem, KeyEntry, User, UserChannel, UserKey } from '../api'
 import { fmtDateTime } from '../utils/format'
 import { useCopy } from '../utils/copy'
 import RequestLogsPanel from '../components/RequestLogsPanel.vue'
@@ -77,7 +77,7 @@ function openEdit(ch: Channel) {
   Object.assign(channelDialog, { visible: true, editing: true, id: ch.id, name: ch.name, base_url: ch.base_url, adapter: ch.adapter, priority: ch.priority, weight: ch.weight, timeout_ms: ch.timeout_ms, enabled: ch.enabled, keys: '', headers, note: ch.note })
 }
 
-// 批量导入只认 name=key，避免把 AK:SK 当成 name:key 拆错。
+// 批量导入每行 name=sk 或 name=AK:SK；值里的首个冒号由后端拆成 AK/SK。
 function parseKeyLines(text: string): Array<{ name: string; key: string }> {
   return text.split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
     const m = line.match(/^(.+?)\s*=\s*(.+)$/)
@@ -335,19 +335,19 @@ function openEditKey(k: ChannelKeyItem) {
 async function submitEditKey() {
   const ak = editKeyDialog.ak.trim()
   const sk = editKeyDialog.sk.trim()
-  // AK/SK 要么一起重录，要么都留空保持原密钥；只填 AK 无法确定 SK，拒绝。
-  if (ak && !sk) { ElMessage.warning('Please enter the SK as well when replacing the AK'); return }
   editKeyDialog.busy = true
   try {
     const d: any = { name: editKeyDialog.name, remark: editKeyDialog.remark, enabled: editKeyDialog.enabled, weight: +editKeyDialog.weight || 1, user_id: editKeyDialog.user_id || 0 }
-    if (sk) d.key = composeSecret(ak, sk)
+    // 留空的字段表示保留原值；AK 与 SK 分别提交，后端各自加密存储。
+    if (sk) d.sk = sk
+    if (ak) d.ak = ak
     if (isUser.value) {
       delete d.user_id
       await portalApi.updateKey(editKeyDialog.id, d)
     } else {
       await channelsApi.updateKey(editKeyDialog.id, d)
     }
-    ElMessage.success(sk ? 'Saved (secret replaced)' : 'Saved')
+    ElMessage.success(sk || ak ? 'Saved (secret updated)' : 'Saved')
     editKeyDialog.visible = false
     await loadKeys()
   } catch (e: any) { ElMessage.error(e?.response?.data?.error || 'Failed to save') } finally { editKeyDialog.busy = false }
@@ -355,13 +355,6 @@ async function submitEditKey() {
 
 // Add key
 const addDialog = reactive({ visible: false, mode: 'single' as 'single' | 'batch', name: '', remark: '', ak: '', sk: '', batchText: '', busy: false })
-
-// 录入时 AK/SK 分开填：AK 可选，填了就按 "AK:SK" 存储（后端按首个冒号拆分）。
-function composeSecret(ak: string, sk: string): string {
-  const a = ak.trim()
-  const s = sk.trim()
-  return a ? `${a}:${s}` : s
-}
 
 function openAdd(mode: 'single' | 'batch' = 'single') {
   Object.assign(addDialog, { visible: true, mode, name: '', remark: '', ak: '', sk: '', batchText: '', busy: false })
@@ -375,10 +368,11 @@ async function submitAdd() {
   if (!selected.value) return
   addDialog.busy = true
   try {
-    const entries: Array<{ name?: string; remark?: string; key: string }> = []
+    const entries: KeyEntry[] = []
     if (addDialog.mode === 'single') {
       if (!addDialog.sk.trim()) { ElMessage.warning('Please enter the SK'); return }
-      entries.push({ name: addDialog.name, remark: addDialog.remark, key: composeSecret(addDialog.ak, addDialog.sk) })
+      // AK 与 SK 分开提交，由后端各自加密存储；AK 留空即纯 SK 密钥。
+      entries.push({ name: addDialog.name, remark: addDialog.remark, ak: addDialog.ak.trim(), sk: addDialog.sk.trim() })
     } else {
       const lines = parseKeyLines(addDialog.batchText)
       if (!lines.length) { ElMessage.warning('Nothing to add'); return }
@@ -632,7 +626,7 @@ onMounted(async () => {
         <el-form-item label="Timeout (ms)"><el-input-number v-model="channelDialog.timeout_ms" :min="1000" :step="5000" /><span class="tip">upstream request timeout</span></el-form-item>
         <el-form-item label="Enabled"><el-switch v-model="channelDialog.enabled" :active-value="1" :inactive-value="0" /></el-form-item>
         <el-form-item v-if="!channelDialog.editing" label="API Keys">
-          <el-input v-model="channelDialog.keys" type="textarea" :rows="3" placeholder="name=key, one per line (values may be AK:SK)" />
+          <el-input v-model="channelDialog.keys" type="textarea" :rows="3" placeholder="name=key, one per line (sk or AK:SK)" />
         </el-form-item>
         <el-form-item v-else label="API Keys">
           <div class="tip">Keys are managed in the <b>Keys</b> tab above: select the channel, then use <b>Edit</b> on a key to replace its secret.</div>
@@ -657,13 +651,13 @@ onMounted(async () => {
           <el-form label-width="80px">
             <el-form-item label="Name"><el-input v-model="addDialog.name" placeholder="e.g. main / backup" /></el-form-item>
             <el-form-item label="Remark"><el-input v-model="addDialog.remark" placeholder="e.g. expires end of year" /></el-form-item>
-            <el-form-item label="AK"><el-input v-model="addDialog.ak" autocomplete="off" placeholder="Access Key（可选，填了就按 AK:SK 保存）" /></el-form-item>
-            <el-form-item label="SK" required><el-input v-model="addDialog.sk" autocomplete="off" placeholder="Secret Key / sk-...（必填）" /></el-form-item>
+            <el-form-item label="AK"><el-input v-model="addDialog.ak" autocomplete="off" placeholder="optional access key" /></el-form-item>
+            <el-form-item label="SK" required><el-input v-model="addDialog.sk" autocomplete="off" placeholder="sk-..." /></el-form-item>
           </el-form>
           <el-button type="primary" :loading="addDialog.busy" @click="submitAdd">Add</el-button>
         </el-tab-pane>
         <el-tab-pane label="Bulk" name="batch">
-          <el-input v-model="addDialog.batchText" type="textarea" :rows="6" placeholder="name=key, one per line (values may be AK:SK)" />
+          <el-input v-model="addDialog.batchText" type="textarea" :rows="6" placeholder="name=sk, or name=AK:SK, one per line" />
           <el-button type="primary" :loading="addDialog.busy" class="mt" @click="submitAdd">Add All</el-button>
         </el-tab-pane>
       </el-tabs>
@@ -674,11 +668,11 @@ onMounted(async () => {
       <el-form label-width="90px">
         <el-form-item label="Name"><el-input v-model="editKeyDialog.name" placeholder="e.g. main / backup" /></el-form-item>
         <el-form-item label="Remark"><el-input v-model="editKeyDialog.remark" placeholder="e.g. expires end of year" /></el-form-item>
-        <el-form-item label="New AK">
-          <el-input v-model="editKeyDialog.ak" autocomplete="new-password" name="llmgate-key-ak" placeholder="留空则保留原 AK（与 SK 一起重录）" />
+        <el-form-item label="AK">
+          <el-input v-model="editKeyDialog.ak" autocomplete="new-password" name="llmgate-key-ak" placeholder="leave empty to keep current" />
         </el-form-item>
-        <el-form-item label="New SK">
-          <el-input v-model="editKeyDialog.sk" type="password" show-password autocomplete="new-password" name="llmgate-key-secret" placeholder="留空则保留原 SK" />
+        <el-form-item label="SK">
+          <el-input v-model="editKeyDialog.sk" type="password" show-password autocomplete="new-password" name="llmgate-key-secret" placeholder="leave empty to keep current" />
         </el-form-item>
         <el-form-item v-if="!isUser" label="Owner">
           <el-select v-model="editKeyDialog.user_id" style="width: 100%">

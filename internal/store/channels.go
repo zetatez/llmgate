@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"llmgate/internal/models"
 )
@@ -132,20 +133,22 @@ func ListCooldownChannels(db *sql.DB, dueAt int64) ([]*models.Channel, error) {
 
 // ---------------- 渠道 Key 池 ----------------
 
-const keyCols = `id, channel_id, user_id, name, source, remark, api_key_enc, enabled, weight, last_used_at, created_at`
+const keyCols = `id, channel_id, user_id, name, source, remark, api_key_enc, ak_enc, secret_split, enabled, weight, last_used_at, created_at`
 
 // KeyInput 新增 Key 时的输入（调用方已加密）。UserID=0 表示管理员/全局 Key。
+// Encrypted 是 SK 密文；AKEncrypted 是可选的 AK 密文（空串 = 无 AK）。
 type KeyInput struct {
-	UserID    int64
-	Name      string
-	Source    string
-	Remark    string
-	Encrypted string
+	UserID      int64
+	Name        string
+	Source      string
+	Remark      string
+	Encrypted   string
+	AKEncrypted string
 }
 
 func scanKey(row interface{ Scan(...any) error }) (*models.ChannelKey, error) {
 	k := &models.ChannelKey{}
-	err := row.Scan(&k.ID, &k.ChannelID, &k.UserID, &k.Name, &k.Source, &k.Remark, &k.APIKeyEnc, &k.Enabled, &k.Weight, &k.LastUsedAt, &k.CreatedAt)
+	err := row.Scan(&k.ID, &k.ChannelID, &k.UserID, &k.Name, &k.Source, &k.Remark, &k.APIKeyEnc, &k.AKEnc, &k.SecretSplit, &k.Enabled, &k.Weight, &k.LastUsedAt, &k.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -165,6 +168,12 @@ func ListChannelKeysByUser(db *sql.DB, channelID, userID int64) ([]*models.Chann
 // ListKeysByUser 返回某用户名下的全部 Key（跨渠道，用户端展示/管理）。
 func ListKeysByUser(db *sql.DB, userID int64) ([]*models.ChannelKey, error) {
 	return queryKeys(db, `SELECT `+keyCols+` FROM channel_keys WHERE user_id=? ORDER BY channel_id ASC, id ASC`, userID)
+}
+
+// ListChannelKeysLegacySecret 返回仍是旧版合并密文的 Key（secret_split=0）。
+// 启动回填只处理这些行，已拆分过的行不会重复处理。
+func ListChannelKeysLegacySecret(db *sql.DB) ([]*models.ChannelKey, error) {
+	return queryKeys(db, `SELECT `+keyCols+` FROM channel_keys WHERE secret_split=0 ORDER BY id ASC`)
 }
 
 func queryKeys(db *sql.DB, q string, args ...any) ([]*models.ChannelKey, error) {
@@ -194,8 +203,8 @@ func AddChannelKeys(db *sql.DB, channelID int64, items []KeyInput) error {
 		return err
 	}
 	for _, it := range items {
-		if _, err := tx.Exec(`INSERT INTO channel_keys (channel_id, user_id, name, source, remark, api_key_enc, enabled, weight, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?)`,
-			channelID, it.UserID, it.Name, it.Source, it.Remark, it.Encrypted, models.Now()); err != nil {
+		if _, err := tx.Exec(`INSERT INTO channel_keys (channel_id, user_id, name, source, remark, api_key_enc, ak_enc, secret_split, enabled, weight, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, 1, ?)`,
+			channelID, it.UserID, it.Name, it.Source, it.Remark, it.Encrypted, it.AKEncrypted, models.Now()); err != nil {
 			tx.Rollback()
 			return err
 		}
@@ -227,9 +236,10 @@ func UpdateChannelKey(db *sql.DB, k *models.ChannelKey) error {
 	return nil
 }
 
-// UpdateChannelKeySecret 更换 Key 的密文（调用方已加密）。
-func UpdateChannelKeySecret(db *sql.DB, id int64, encrypted string) error {
-	res, err := db.Exec(`UPDATE channel_keys SET api_key_enc=? WHERE id=?`, encrypted, id)
+// UpdateChannelKeySecret 更换 Key 的密文（调用方已加密）：SK 存 api_key_enc，AK 存 ak_enc。
+// akEncrypted 为空串表示该 Key 没有 AK；写入即标记为已拆分（secret_split=1）。
+func UpdateChannelKeySecret(db *sql.DB, id int64, skEncrypted, akEncrypted string) error {
+	res, err := db.Exec(`UPDATE channel_keys SET api_key_enc=?, ak_enc=?, secret_split=1 WHERE id=?`, skEncrypted, akEncrypted, id)
 	if err != nil {
 		return err
 	}
@@ -237,6 +247,26 @@ func UpdateChannelKeySecret(db *sql.DB, id int64, encrypted string) error {
 		return fmt.Errorf("key %d not found", id)
 	}
 	return nil
+}
+
+// SplitLegacySecret 按首个冒号拆分旧版合并密文；无冒号时整体视为 SK，AK 为空。
+// 与 apiv1.splitKeySecret 语义一致，供启动回填使用。
+func SplitLegacySecret(full string) (ak, sk string) {
+	full = strings.TrimSpace(full)
+	if i := strings.IndexByte(full, ':'); i >= 0 {
+		return strings.TrimSpace(full[:i]), strings.TrimSpace(full[i+1:])
+	}
+	return "", full
+}
+
+// JoinSecret 组合回显/上游使用的明文：AK 非空时返回 "AK:SK"，否则只返回 SK。
+func JoinSecret(ak, sk string) string {
+	ak = strings.TrimSpace(ak)
+	sk = strings.TrimSpace(sk)
+	if ak == "" {
+		return sk
+	}
+	return ak + ":" + sk
 }
 
 // DeleteChannelKey 删除某个 Key。

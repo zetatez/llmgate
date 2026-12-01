@@ -176,15 +176,15 @@ func TestChannelKeys(t *testing.T) {
 		t.Fatalf("updated key mismatch: %+v", u)
 	}
 
-	// 更换密文。
-	if err := UpdateChannelKeySecret(db, first.ID, "ENC-NEW"); err != nil {
+	// 更换密文（SK 与 AK 分开存）。
+	if err := UpdateChannelKeySecret(db, first.ID, "ENC-NEW", "ENC-AK"); err != nil {
 		t.Fatalf("update key secret: %v", err)
 	}
-	if err := UpdateChannelKeySecret(db, 99999, "x"); err == nil {
+	if err := UpdateChannelKeySecret(db, 99999, "x", ""); err == nil {
 		t.Fatal("expected error on updating missing key secret")
 	}
 	u2, _ := GetChannelKey(db, first.ID)
-	if u2.APIKeyEnc != "ENC-NEW" {
+	if u2.APIKeyEnc != "ENC-NEW" || u2.AKEnc != "ENC-AK" || u2.SecretSplit != 1 {
 		t.Fatalf("secret not updated: %+v", u2)
 	}
 

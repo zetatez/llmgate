@@ -90,6 +90,7 @@ func New(cfg *config.Config, db *sql.DB) (*App, error) {
 		return nil, fmt.Errorf("init secret: %w", err)
 	}
 	a.Secret = mgr
+	a.backfillChannelKeySecretsLog()
 	return a, nil
 }
 

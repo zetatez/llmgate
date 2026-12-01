@@ -9,6 +9,16 @@ interface DataEnvelope<T> { data: T }
 
 const unwrap = <T>(res: { data: DataEnvelope<T> }): T => res.data.data
 
+// KeyEntry 是新增 Key 的提交形态：显式 ak/sk 优先，key 为旧版合并写法（"AK:SK" 或纯 SK）。
+export interface KeyEntry {
+  name?: string
+  source?: string
+  remark?: string
+  key?: string
+  ak?: string
+  sk?: string
+}
+
 export const channelsApi = {
   list: () => adminApi.get<DataEnvelope<Channel[]>>('/channels').then(unwrap),
   create: (d: Partial<Channel> & { keys?: string[] }) => adminApi.post<DataEnvelope<{ id: number }>>('/channels', d).then(unwrap),
@@ -22,9 +32,9 @@ export const channelsApi = {
     adminApi.get<DataEnvelope<{ key: string; ak: string; sk: string }>>(`/channels/keys/${keyId}/secret`).then(unwrap),
 
   keys: (id: number) => adminApi.get<DataEnvelope<ChannelKeyItem[]>>(`/channels/${id}/keys`).then(unwrap),
-  addKeys: (id: number, keys: Array<{ name?: string; source?: string; remark?: string; key: string }>) =>
+  addKeys: (id: number, keys: KeyEntry[]) =>
     adminApi.post<DataEnvelope<{ added: number }>>(`/channels/${id}/keys`, { keys }).then(unwrap),
-  updateKey: (keyId: number, d: { name?: string; source?: string; remark?: string; key?: string; enabled?: number; weight?: number; user_id?: number }) =>
+  updateKey: (keyId: number, d: { name?: string; source?: string; remark?: string; key?: string; ak?: string; sk?: string; enabled?: number; weight?: number; user_id?: number }) =>
     adminApi.put<DataEnvelope<ChannelKeyItem>>(`/channels/keys/${keyId}`, d).then(unwrap),
   removeKey: (keyId: number) => adminApi.delete(`/channels/keys/${keyId}`),
 }
@@ -67,9 +77,9 @@ export const portalApi = {
   removeRoute: (id: number) => userApi.delete(`/routes/${id}`),
   teamUsageByModel: (days: number) => userApi.get<DataEnvelope<UserModelUsage[]>>('/usage/by-user-model', { params: { days } }).then(unwrap),
   keys: () => userApi.get<DataEnvelope<UserKey[]>>('/keys').then(unwrap),
-  addKeys: (channelId: number, keys: Array<{ name?: string; source?: string; remark?: string; key: string }>) =>
+  addKeys: (channelId: number, keys: KeyEntry[]) =>
     userApi.post<DataEnvelope<{ added: number }>>('/keys', { channel_id: channelId, keys }).then(unwrap),
-  updateKey: (keyId: number, d: { name?: string; source?: string; remark?: string; key?: string; enabled?: number; weight?: number }) =>
+  updateKey: (keyId: number, d: { name?: string; source?: string; remark?: string; key?: string; ak?: string; sk?: string; enabled?: number; weight?: number }) =>
     userApi.put<DataEnvelope<string>>(`/keys/${keyId}`, d).then(unwrap),
   removeKey: (keyId: number) => userApi.delete(`/keys/${keyId}`),
   testKey: (keyId: number) =>

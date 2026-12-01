@@ -170,7 +170,7 @@ func (p *Puller) firstHealthyKey(channelID int64, model string) (int64, string, 
 		if k.Enabled != 1 {
 			continue
 		}
-		plain, derr := p.a.Secret.Decrypt(k.APIKeyEnc)
+		plain, derr := p.a.Secret.PlainChannelKey(k.APIKeyEnc, k.AKEnc)
 		if derr != nil || plain == "" {
 			continue
 		}
@@ -209,7 +209,7 @@ func (p *Puller) probeKeysOnce() {
 			p.pen.MarkKeySuccess(id)
 			continue
 		}
-		plain, err := a.Secret.Decrypt(key.APIKeyEnc)
+		plain, err := a.Secret.PlainChannelKey(key.APIKeyEnc, key.AKEnc)
 		if err != nil || plain == "" {
 			p.pen.MarkKeySuccess(id)
 			continue

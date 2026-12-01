@@ -931,7 +931,7 @@ func TestSplitKeySecret(t *testing.T) {
 		{"sk-abc", "sk-abc", "", "sk-abc"},
 		{"AK123:SK456", "AK123:SK456", "AK123", "SK456"},
 		{"AK:SK:with:colons", "AK:SK:with:colons", "AK", "SK:with:colons"},
-		{"  ak : sk  ", "ak : sk", "ak", "sk"},
+		{"  ak : sk  ", "ak:sk", "ak", "sk"},
 		{"", "", "", ""},
 	}
 	for _, c := range cases {

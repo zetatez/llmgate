@@ -16,6 +16,27 @@ type Manager struct {
 	aead cipher.AEAD
 }
 
+// PlainChannelKey 解出上游请求使用的渠道密钥明文。
+// 新数据：SK 密文在 skEnc、AK 密文在 akEnc（空 = 无 AK），返回 "AK:SK" 或纯 SK；
+// 旧数据：akEnc 为空时直接返回解密后的原值（可能本身就是 "AK:SK"），不做改写。
+func (m *Manager) PlainChannelKey(skEnc, akEnc string) (string, error) {
+	sk, err := m.Decrypt(skEnc)
+	if err != nil {
+		return "", err
+	}
+	if akEnc == "" {
+		return sk, nil
+	}
+	ak, err := m.Decrypt(akEnc)
+	if err != nil {
+		return "", err
+	}
+	if ak == "" {
+		return sk, nil
+	}
+	return ak + ":" + sk, nil
+}
+
 // New 从 seed 创建 Manager；seed 为空时自动生成随机种子。
 // seed 支持两种形式：
 //   - 32 字节 hex：直接作为 AES-256 密钥（兼容既有密文，不改变行为）

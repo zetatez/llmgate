@@ -183,12 +183,12 @@ func createChannel(a *app.App) gin.HandlerFunc {
 				return
 			}
 			for _, e := range entries {
-				if e.Key == "" {
-					c.JSON(http.StatusBadRequest, gin.H{"error": "key must not be empty"})
+				if _, _, err := entrySecret(e); err != nil {
+					c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 					return
 				}
 			}
-			if err := encryptAndAddKeyItems(a, id, entries); err != nil {
+			if err := encryptAndAddKeyItems(a, id, 0, entries); err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}
@@ -354,7 +354,7 @@ func revealKey(a *app.App) gin.HandlerFunc {
 			c.JSON(http.StatusNotFound, gin.H{"error": "key not found"})
 			return
 		}
-		view, err := decryptKeySecret(a, key.APIKeyEnc)
+		view, err := decryptKeySecret(a, key)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "key decrypt failed"})
 			return
@@ -392,7 +392,7 @@ func testKey(a *app.App) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "deepgram channel: use a WebSocket /v1/listen client to test"})
 			return
 		}
-		apiKey, err := a.Secret.Decrypt(key.APIKeyEnc)
+		apiKey, err := keyPlain(a, key)
 		if err != nil || apiKey == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "decrypt key failed"})
 			return
@@ -460,8 +460,7 @@ func toKeyView(a *app.App, k *models.ChannelKey) keyView {
 		Masked: "sk-****", KeyTail: a.KeyTail(k.APIKeyEnc), Enabled: k.Enabled, Weight: k.Weight, LastUsedAt: k.LastUsedAt}
 	// 列表直接给出 AK/SK 的掩码，界面无需再为展示去拉明文，
 	// 避免"复制 SK 后 AK 变成 —"这类因按需加载导致的显示跳变。
-	if plain, err := a.Secret.Decrypt(k.APIKeyEnc); err == nil {
-		parts := splitKeySecret(plain)
+	if parts, err := decryptKeySecret(a, k); err == nil {
 		v.HasAK = parts.AK != ""
 		v.AKMasked = maskSecret(parts.AK)
 		v.SKMasked = maskSecret(parts.SK)
@@ -528,7 +527,26 @@ type keyEntry struct {
 	Name   string `json:"name"`
 	Source string `json:"source"`
 	Remark string `json:"remark"`
-	Key    string `json:"key"`
+	Key    string `json:"key"` // 旧字段：SK 或 "AK:SK"
+	AK     string `json:"ak"`  // 可选：Access Key
+	SK     string `json:"sk"`  // 可选：Secret Key（与 AK 一起提交）
+}
+
+// entrySecret 解析一条 Key 录入：显式 ak/sk 优先，否则按旧版 key 字段（"AK:SK" 或纯 SK）拆分。
+func entrySecret(e keyEntry) (ak, sk string, err error) {
+	ak = strings.TrimSpace(e.AK)
+	sk = strings.TrimSpace(e.SK)
+	if ak != "" || sk != "" {
+		if sk == "" {
+			return "", "", errors.New("sk must not be empty")
+		}
+		return ak, sk, nil
+	}
+	ak, sk = store.SplitLegacySecret(e.Key)
+	if sk == "" {
+		return "", "", errors.New("key must not be empty")
+	}
+	return ak, sk, nil
 }
 
 // parseKeyEntries 解析 keys 字段为 keyEntry 列表。
@@ -575,12 +593,12 @@ func addKeys(a *app.App) gin.HandlerFunc {
 			return
 		}
 		for _, e := range entries {
-			if e.Key == "" {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "key must not be empty"})
+			if _, _, err := entrySecret(e); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
 			}
 		}
-		if err := encryptAndAddKeyItems(a, id, entries); err != nil {
+		if err := encryptAndAddKeyItems(a, id, 0, entries); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
@@ -588,14 +606,24 @@ func addKeys(a *app.App) gin.HandlerFunc {
 	}
 }
 
-func encryptAndAddKeyItems(a *app.App, channelID int64, entries []keyEntry) error {
+func encryptAndAddKeyItems(a *app.App, channelID, userID int64, entries []keyEntry) error {
 	items := make([]store.KeyInput, 0, len(entries))
 	for _, e := range entries {
-		enc, err := a.Secret.Encrypt(e.Key)
+		ak, sk, err := entrySecret(e)
 		if err != nil {
 			return err
 		}
-		items = append(items, store.KeyInput{Name: e.Name, Source: e.Source, Remark: e.Remark, Encrypted: enc})
+		skEnc, err := a.Secret.Encrypt(sk)
+		if err != nil {
+			return err
+		}
+		akEnc := ""
+		if ak != "" {
+			if akEnc, err = a.Secret.Encrypt(ak); err != nil {
+				return err
+			}
+		}
+		items = append(items, store.KeyInput{UserID: userID, Name: e.Name, Source: e.Source, Remark: e.Remark, Encrypted: skEnc, AKEncrypted: akEnc})
 	}
 	return store.AddChannelKeys(a.DB, channelID, items)
 }
@@ -610,7 +638,9 @@ func updateKey(a *app.App, pen *router.Penalizer) gin.HandlerFunc {
 			Name    *string `json:"name"`
 			Source  *string `json:"source"`
 			Remark  *string `json:"remark"`
-			Key     *string `json:"key"` // 提供即更换密钥
+			Key     *string `json:"key"` // 旧字段：整体替换，按首个冒号拆成 AK/SK
+			AK      *string `json:"ak"`  // 提供即替换 AK（空串 = 清除 AK）
+			SK      *string `json:"sk"`  // 提供即替换 SK
 			Enabled *int    `json:"enabled"`
 			Weight  *int    `json:"weight"`
 			UserID  *int64  `json:"user_id"` // 提供即变更归属（0 = 管理员/全局）
@@ -658,17 +688,29 @@ func updateKey(a *app.App, pen *router.Penalizer) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-		if b.Key != nil && strings.TrimSpace(*b.Key) != "" {
-			enc, err := a.Secret.Encrypt(strings.TrimSpace(*b.Key))
+		if newSK, newAK, changed, err := updatedSecret(a, cur, b.Key, b.AK, b.SK); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		} else if changed {
+			skEnc, err := a.Secret.Encrypt(newSK)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}
-			if err := store.UpdateChannelKeySecret(a.DB, id, enc); err != nil {
+			akEnc := ""
+			if newAK != "" {
+				if akEnc, err = a.Secret.Encrypt(newAK); err != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+					return
+				}
+			}
+			if err := store.UpdateChannelKeySecret(a.DB, id, skEnc, akEnc); err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}
-			cur.APIKeyEnc = enc
+			cur.APIKeyEnc = skEnc
+			cur.AKEnc = akEnc
+			cur.SecretSplit = 1
 			if pen != nil {
 				pen.ClearKey(id) // 新密钥立即恢复可用，不再受旧密钥熔断影响
 			}

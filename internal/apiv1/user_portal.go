@@ -339,8 +339,7 @@ func userListKeys(a *app.App) gin.HandlerFunc {
 				Masked: "sk-****", KeyTail: a.KeyTail(k.APIKeyEnc), Enabled: k.Enabled, Weight: k.Weight,
 				LastUsedAt: k.LastUsedAt, CreatedAt: k.CreatedAt,
 			}
-			if plain, err := a.Secret.Decrypt(k.APIKeyEnc); err == nil {
-				parts := splitKeySecret(plain)
+			if parts, err := decryptKeySecret(a, k); err == nil {
 				v.HasAK = parts.AK != ""
 				v.AKMasked = maskSecret(parts.AK)
 				v.SKMasked = maskSecret(parts.SK)
@@ -380,18 +379,28 @@ func userAddKeys(a *app.App) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "keys must not be empty"})
 			return
 		}
-		items := make([]store.KeyInput, 0, len(entries))
 		for _, e := range entries {
-			if strings.TrimSpace(e.Key) == "" {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "key must not be empty"})
+			if _, _, err := entrySecret(e); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
 			}
-			enc, err := a.Secret.Encrypt(strings.TrimSpace(e.Key))
+		}
+		items := make([]store.KeyInput, 0, len(entries))
+		for _, e := range entries {
+			ak, sk, _ := entrySecret(e)
+			skEnc, err := a.Secret.Encrypt(sk)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}
-			items = append(items, store.KeyInput{UserID: u.ID, Name: e.Name, Source: e.Source, Remark: e.Remark, Encrypted: enc})
+			akEnc := ""
+			if ak != "" {
+				if akEnc, err = a.Secret.Encrypt(ak); err != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+					return
+				}
+			}
+			items = append(items, store.KeyInput{UserID: u.ID, Name: e.Name, Source: e.Source, Remark: e.Remark, Encrypted: skEnc, AKEncrypted: akEnc})
 		}
 		if err := store.AddChannelKeys(a.DB, ch.ID, items); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -430,7 +439,9 @@ func userUpdateKey(a *app.App, pen *router.Penalizer) gin.HandlerFunc {
 			Name    *string `json:"name"`
 			Source  *string `json:"source"`
 			Remark  *string `json:"remark"`
-			Key     *string `json:"key"`
+			Key     *string `json:"key"` // 旧字段：SK 或 "AK:SK"
+			AK      *string `json:"ak"`  // 提供即替换 AK（空串 = 清除 AK）
+			SK      *string `json:"sk"`  // 提供即替换 SK
 			Enabled *int    `json:"enabled"`
 			Weight  *int    `json:"weight"`
 		}
@@ -456,13 +467,23 @@ func userUpdateKey(a *app.App, pen *router.Penalizer) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-		if b.Key != nil && strings.TrimSpace(*b.Key) != "" {
-			enc, err := a.Secret.Encrypt(strings.TrimSpace(*b.Key))
+		if newSK, newAK, changed, err := updatedSecret(a, cur, b.Key, b.AK, b.SK); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		} else if changed {
+			skEnc, err := a.Secret.Encrypt(newSK)
 			if err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}
-			if err := store.UpdateChannelKeySecret(a.DB, cur.ID, enc); err != nil {
+			akEnc := ""
+			if newAK != "" {
+				if akEnc, err = a.Secret.Encrypt(newAK); err != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+					return
+				}
+			}
+			if err := store.UpdateChannelKeySecret(a.DB, cur.ID, skEnc, akEnc); err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}
@@ -502,7 +523,7 @@ func userRevealKey(a *app.App) gin.HandlerFunc {
 		if cur == nil {
 			return
 		}
-		view, err := decryptKeySecret(a, cur.APIKeyEnc)
+		view, err := decryptKeySecret(a, cur)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "key decrypt failed"})
 			return
@@ -537,7 +558,7 @@ func userTestKey(a *app.App) gin.HandlerFunc {
 			c.JSON(http.StatusNotFound, gin.H{"error": "channel not found"})
 			return
 		}
-		apiKey, err := a.Secret.Decrypt(cur.APIKeyEnc)
+		apiKey, err := keyPlain(a, cur)
 		if err != nil || apiKey == "" {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "key decrypt failed"})
 			return

@@ -751,7 +751,7 @@ func (r *Router) pickKey(channelID int64, displayModel string, failedKeys map[in
 		return nil, "", errors.New("channel has no enabled key")
 	}
 	key := *weightedRandom(pool, func(k *models.ChannelKey) int { return weightOf(k.Weight) })
-	apiKey, err := r.secret.Decrypt(key.APIKeyEnc)
+	apiKey, err := r.secret.PlainChannelKey(key.APIKeyEnc, key.AKEnc)
 	if err != nil || apiKey == "" {
 		return nil, "", errors.New("decrypt key failed")
 	}
