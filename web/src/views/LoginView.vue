@@ -158,7 +158,7 @@ async function onUserSubmit() {
   align-items: center;
   justify-content: center;
   font-weight: 800;
-  font-size: 18px;
+  font-size: 16px;
   color: #1f2430;
   flex-shrink: 0;
 }
@@ -167,12 +167,12 @@ async function onUserSubmit() {
 }
 .title {
   margin: 0;
-  font-size: 20px;
+  font-size: 17px;
 }
 .subtitle {
   margin: 2px 0 0;
   color: var(--ll-muted);
-  font-size: 13px;
+  font-size: 12px;
 }
 .w-full {
   width: 100%;

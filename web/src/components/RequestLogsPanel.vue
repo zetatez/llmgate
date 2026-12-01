@@ -286,7 +286,7 @@ onMounted(async () => {
   margin-top: 12px;
 }
 .log-table :deep(.el-table .cell) {
-  line-height: 1.4;
+  line-height: 1.25;
 }
 /* 每条日志只占一行：超长错误信息截断，完整内容由 tooltip 展示 */
 .error-cell {
@@ -295,8 +295,8 @@ onMounted(async () => {
   overflow: hidden;
   text-overflow: ellipsis;
   word-break: normal;
-  font-size: 12px;
-  line-height: 1.4;
+  font-size: 11.5px;
+  line-height: 1.25;
 }
 .dim {
   color: var(--ll-muted);
@@ -306,11 +306,11 @@ onMounted(async () => {
   padding: 6px 8px;
 }
 .logs-panel.dense .panel-title {
-  font-size: 11px;
+  font-size: 10.5px;
   margin-bottom: 0;
 }
 .logs-panel.dense :deep(.el-table) {
-  font-size: 10.5px;
+  font-size: 10px;
 }
 .logs-panel.dense :deep(.el-table .cell) {
   line-height: 1.25;
@@ -320,12 +320,12 @@ onMounted(async () => {
   padding: 2px 4px;
 }
 .logs-panel.dense :deep(.el-tag) {
-  font-size: 9px;
+  font-size: 8.5px;
   height: 16px;
   padding: 0 3px;
 }
 .logs-panel.dense .error-cell {
-  font-size: 10.5px;
+  font-size: 10px;
   line-height: 1.25;
 }
 /* 填充模式：卡片占满外部固定高度，表格撑满剩余空间并内部滚动 */

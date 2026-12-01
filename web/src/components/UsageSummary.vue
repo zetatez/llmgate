@@ -19,8 +19,8 @@ defineProps<{
 
 <style scoped>
 .sum { margin-bottom: 14px; }
-.sum-num { font-size: 22px; font-weight: 700; color: var(--ll-ink); }
-.sum-label { font-size: 12px; color: var(--ll-muted); margin-top: 2px; }
+.sum-num { font-size: 19px; font-weight: 700; color: var(--ll-ink); }
+.sum-label { font-size: 11.5px; color: var(--ll-muted); margin-top: 2px; }
 .sum-sub { color: var(--ll-muted); }
 .neg { color: #c9808a; }
 </style>

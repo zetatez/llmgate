@@ -137,11 +137,11 @@ onMounted(async () => {
   align-items: center;
   justify-content: center;
   font-weight: 800;
-  font-size: 11px;
+  font-size: 10.5px;
   color: #1f2430;
 }
 .logo-text {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   white-space: nowrap;
 }
@@ -155,7 +155,7 @@ onMounted(async () => {
   --el-menu-hover-text-color: var(--ll-ink);
   --el-menu-active-color: var(--el-color-primary);
   --el-menu-item-height: 32px;
-  --el-menu-item-font-size: 12px;
+  --el-menu-item-font-size: 11.5px;
 }
 .topmenu :deep(.el-menu-item) {
   border-bottom: 2px solid transparent;
@@ -179,7 +179,7 @@ onMounted(async () => {
 }
 .who {
   color: var(--ll-muted);
-  font-size: 12px;
+  font-size: 11.5px;
 }
 .main {
   flex: 1;

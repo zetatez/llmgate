@@ -186,7 +186,7 @@ onMounted(load)
   padding: 8px 10px;
   border-radius: 8px;
   color: var(--ll-muted);
-  font-size: 13px;
+  font-size: 12px;
   cursor: pointer;
   margin-bottom: 2px;
   transition: background 0.15s, color 0.15s;
@@ -213,13 +213,13 @@ onMounted(load)
 }
 .page-title {
   margin: 0;
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 700;
   color: var(--ll-ink);
 }
 .page-sub {
   margin: 4px 0 0;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--ll-muted);
 }
 .row {
@@ -241,7 +241,7 @@ onMounted(load)
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--ll-ink);
 }
@@ -249,16 +249,16 @@ onMounted(load)
   transform: scale(0.85);
 }
 .row-desc {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--ll-muted);
   margin-top: 3px;
-  line-height: 1.5;
+  line-height: 1.35;
 }
 .row-control {
   flex-shrink: 0;
 }
 .val {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--ll-muted);
   word-break: break-all;
   max-width: 340px;
@@ -267,17 +267,17 @@ onMounted(load)
   margin-top: 12px;
 }
 .tip {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--ll-muted);
-  line-height: 1.6;
+  line-height: 1.4;
 }
 .code :deep(textarea) {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 12.5px;
-  line-height: 1.6;
+  font-size: 12px;
+  line-height: 1.4;
   tab-size: 2;
   white-space: pre;
 }
 .save-area { display: flex; align-items: center; gap: 10px; }
-.dirty { font-size: 12px; color: #d3b27f; }
+.dirty { font-size: 11.5px; color: #d3b27f; }
 </style>

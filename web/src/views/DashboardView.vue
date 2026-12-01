@@ -509,7 +509,7 @@ onBeforeUnmount(() => {
   gap: 6px;
 }
 .gateway .gl {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--ll-muted);
 }
 .gateway code {
@@ -517,7 +517,7 @@ onBeforeUnmount(() => {
   border-radius: 6px;
   padding: 2px 10px;
   color: var(--el-color-primary);
-  font-size: 13px;
+  font-size: 12px;
   max-width: 260px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -552,7 +552,7 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .stat-num {
-  font-size: 22px;
+  font-size: 19px;
   font-weight: 700;
   color: var(--ll-ink);
   line-height: 1.1;
@@ -560,7 +560,7 @@ onBeforeUnmount(() => {
 }
 .stat-label {
   color: var(--ll-muted);
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.1;
   white-space: nowrap;
 }
@@ -575,7 +575,7 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 .week-sum {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--ll-muted);
 }
 .rank-item {
@@ -594,13 +594,13 @@ onBeforeUnmount(() => {
   margin: 6px 0 2px;
   padding-top: 6px;
   border-top: 1px solid var(--ll-border);
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--ll-muted);
 }
 .rank-no {
   width: 20px;
   text-align: right;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--ll-muted);
   padding-top: 2px;
   flex-shrink: 0;
@@ -613,7 +613,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: 12px;
 }
 .model-name {
   color: var(--ll-ink);
@@ -624,7 +624,7 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .vendor {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--ll-muted);
   border: 1px solid var(--ll-soft);
   border-radius: 4px;
@@ -676,7 +676,7 @@ onBeforeUnmount(() => {
 }
 .dim {
   font-weight: normal;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--ll-muted);
 }
 @media (max-width: 640px) {

@@ -715,19 +715,19 @@ onMounted(async () => {
 .keys-card :deep(.el-card__header),
 .channel-card :deep(.el-card__body) { padding: 6px 10px; }
 .channel-card .head,
-.keys-card .head { font-size: 12px; gap: 6px; }
-.keys-card .count { font-size: 11px; }
+.keys-card .head { font-size: 11.5px; gap: 6px; }
+.keys-card .count { font-size: 10.5px; }
 .channel-card :deep(.el-tag),
-.keys-card :deep(.el-tag) { font-size: 10px; height: 18px; padding: 0 4px; }
+.keys-card :deep(.el-tag) { font-size: 9.5px; height: 18px; padding: 0 4px; }
 /* 渠道/Keys 表：11px 字号 + 紧凑行距；行高固定，保证渠道表正好 5 行 */
 .channel-table :deep(.el-table),
-.keys-table :deep(.el-table) { font-size: 11px; }
+.keys-table :deep(.el-table) { font-size: 10.5px; }
 .channel-table :deep(.el-table .cell),
-.keys-table :deep(.el-table .cell) { padding: 0 5px; line-height: 1.3; }
+.keys-table :deep(.el-table .cell) { padding: 0 5px; line-height: 1.25; }
 .channel-table :deep(.el-table__cell),
 .keys-table :deep(.el-table__cell) { padding: 3px 5px; }
 .channel-table :deep(.el-table__header .el-table__cell),
-.keys-table :deep(.el-table__header .el-table__cell) { height: 32px; font-size: 11px; }
+.keys-table :deep(.el-table__header .el-table__cell) { height: 32px; font-size: 10.5px; }
 .channel-table :deep(.el-table__body .el-table__cell),
 .keys-table :deep(.el-table__body .el-table__cell) { height: 28px; }
 /* 只隐藏渠道表与 Keys 表的纵向滚动条，滚轮/键盘滚动仍可用 */
@@ -745,13 +745,13 @@ onMounted(async () => {
   .keys-card, .placeholder-card { display: block; margin-top: 12px; }
   .channels-logs { flex: 0 0 auto; height: 45vh; min-height: 200px; }
 }
-.tip { font-size: 12px; color: var(--ll-muted); margin-left: 8px; }
+.tip { font-size: 11.5px; color: var(--ll-muted); margin-left: 8px; }
 .mt { margin-top: 12px; }
 .mr { margin-right: 8px; }
 .ml { margin-left: 6px; }
 .mb { margin-bottom: 10px; }
 .model-list { display: flex; flex-wrap: wrap; gap: 6px; max-height: 180px; overflow-y: auto; }
-.model-tag { background: var(--ll-soft); border-radius: 4px; padding: 2px 8px; font-size: 12px; color: var(--ll-muted); }
+.model-tag { background: var(--ll-soft); border-radius: 4px; padding: 2px 8px; font-size: 11.5px; color: var(--ll-muted); }
 .dim { color: var(--ll-muted); font-weight: normal; }
-.count { font-size: 12px; color: var(--ll-muted); margin-right: 8px; }
+.count { font-size: 11.5px; color: var(--ll-muted); margin-right: 8px; }
 </style>
