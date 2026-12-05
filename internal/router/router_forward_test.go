@@ -331,6 +331,111 @@ func TestForwardChat403AccessDenied(t *testing.T) {
 	}
 }
 
+// TestForwardChatPreservesUpstreamReasonWhenKeysExhausted 复现 commandcode 场景：
+// 单 Key 渠道返回 403 MODEL_NOT_IN_PLAN 时，必须把上游真实原因透传给客户端，
+// 而不是在下一轮 pickKey 把错误覆盖成 "channel has no enabled key"。
+func TestForwardChatPreservesUpstreamReasonWhenKeysExhausted(t *testing.T) {
+	r := newTB(t)
+	runAdapter(t, statusErrAdapter("fc-plan", 403,
+		`{"error":{"message":"MODEL_NOT_IN_PLAN: GPT-6.2 Sol available in Pro and above plans","type":"permission_error","code":"FORBIDDEN"}}`))
+	chID := r.ch("cc", "http://stub-cc", "fc-plan", 0, 1)
+	r.route(chID, "m", "m", 0, 1)
+	r.key(chID, "k")
+	rt := r.router()
+
+	res, err := rt.ForwardChat(context.Background(), []byte(`{"model":"m"}`), "m", "/p", nil)
+	if err != nil {
+		t.Fatalf("deterministic model error should be passed through, got err %v", err)
+	}
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", res.StatusCode)
+	}
+	if !strings.Contains(string(res.Body), "MODEL_NOT_IN_PLAN") {
+		t.Fatalf("upstream reason lost, body = %s", res.Body)
+	}
+}
+
+// TestForwardChatStreamPreservesUpstreamReason 流式路径同样保留确定性模型错误。
+func TestForwardChatStreamPreservesUpstreamReason(t *testing.T) {
+	r := newTB(t)
+	runAdapter(t, statusErrAdapter("fs-plan", 400,
+		`{"error":{"message":"Model \"claude-sonnet-5\" must be called via /provider/v1/messages (Anthropic Messages shape).","code":"unsupported_model"}}`))
+	chID := r.ch("ccs", "http://stub-ccs", "fs-plan", 0, 1)
+	r.route(chID, "m", "m", 0, 1)
+	r.key(chID, "k")
+	rt := r.router()
+
+	sr, err := rt.ForwardChatStream(context.Background(), []byte(`{"model":"m"}`), "m", "/p", nil)
+	if err != nil {
+		t.Fatalf("deterministic model error should be passed through, got err %v", err)
+	}
+	if sr.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", sr.StatusCode)
+	}
+	if !strings.Contains(string(sr.Passthrough), "must be called via") {
+		t.Fatalf("upstream reason lost, passthrough = %s", sr.Passthrough)
+	}
+}
+
+// TestForwardChatKeepsLastErrWhenKeyBecomesUnavailable 验证多 Key 渠道：
+// 一个 Key 被上游明确拒绝后，若只剩坏 Key，不应把上游原因覆盖成"无可用 Key"。
+func TestForwardChatKeepsLastErrWhenKeyBecomesUnavailable(t *testing.T) {
+	r := newTB(t)
+	runAdapter(t, statusErrAdapter("fc-5xx", 500, `{"error":"upstream exploded"}`))
+	chID := r.ch("mx", "http://stub-mx", "fc-5xx", 0, 1)
+	r.route(chID, "m", "m", 0, 1)
+	r.key(chID, "k")
+	rt := r.router()
+
+	_, err := rt.ForwardChat(context.Background(), []byte(`{"model":"m"}`), "m", "/p", nil)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), "no enabled key") {
+		t.Fatalf("real upstream error was masked: %v", err)
+	}
+	if !strings.Contains(err.Error(), "500") {
+		t.Fatalf("expected upstream status in error, got %v", err)
+	}
+}
+
+// TestForwardChatDeterministicErrorFallsThroughToOtherChannel 验证多渠道路由：
+// A 渠道返回"模型不在套餐"属确定性错误，但不能因此阻断 B 渠道；
+// 只有全部候选都失败，才透传真实原因。
+func TestForwardChatDeterministicErrorFallsThroughToOtherChannel(t *testing.T) {
+	r := newTB(t)
+	runAdapter(t, &wireAdapter{
+		name: "fc-multi",
+		do: func(ch adapter.BaseChannel, _ string, _ *adapter.Request) (*adapter.Response, error) {
+			if strings.Contains(ch.BaseURL, "denied") {
+				return resp(403, `{"error":{"message":"MODEL_NOT_IN_PLAN: no access","code":"FORBIDDEN"}}`, "application/json"), nil
+			}
+			return resp(200, `{"choices":[]}`, "application/json"), nil
+		},
+		stream: func(ch adapter.BaseChannel, _ string, _ *adapter.Request) (io.ReadCloser, error) {
+			if strings.Contains(ch.BaseURL, "denied") {
+				return nil, &adapter.StatusError{StatusCode: 403, Body: []byte(`{"error":{"message":"MODEL_NOT_IN_PLAN"}}`), HeaderMap: map[string]string{"Content-Type": "application/json"}}
+			}
+			return io.NopCloser(strings.NewReader("data: {\"x\":1}\n\n")), nil
+		},
+	})
+	denied := r.ch("denied", "http://stub-denied", "fc-multi", 0, 1)
+	okCh := r.ch("ok", "http://stub-ok", "fc-multi", 1, 1)
+	r.route(denied, "m", "m", 0, 1)
+	r.route(okCh, "m", "m", 1, 1)
+	r.key(denied, "k")
+	r.key(okCh, "k")
+	rt := r.router()
+
+	res, err := rt.ForwardChat(context.Background(), []byte(`{"model":"m"}`), "m", "/p", nil)
+	if err != nil {
+		t.Fatalf("should fall through to healthy channel, got %v", err)
+	}
+	if res.StatusCode != 200 || res.Channel.ID != okCh {
+		t.Fatalf("expected fallback to healthy channel, got status=%d channel=%d", res.StatusCode, res.Channel.ID)
+	}
+}
+
 func TestForwardChat401PenalizeKey(t *testing.T) {
 	r := newTB(t)
 	runAdapter(t, statusErrAdapter("fc-401", 401, `{"error":"invalid api key"}`))

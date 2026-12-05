@@ -771,6 +771,29 @@ func attemptBudget(cands []Candidate) int {
 	return n
 }
 
+// isDeterministicModelError 识别"换 Key、换时间都不会好"的模型级确定性错误：
+// 模型不在所购套餐内（MODEL_NOT_IN_PLAN）、模型不支持当前调用协议（需走 /messages）、
+// 模型不支持该端点。这类错误应透传上游原文，让客户端明确原因；
+// 若继续做故障转移，最终会被"no enabled key / cooling down"等内部状态覆盖，导致误判。
+func isDeterministicModelError(code int, body string) bool {
+	if code != http.StatusForbidden && code != http.StatusBadRequest && code != http.StatusNotFound {
+		return false
+	}
+	low := strings.ToLower(body)
+	for _, kw := range []string{
+		"model_not_in_plan",
+		"not in plan",
+		"unsupported_model",
+		"not supported on this endpoint",
+		"must be called via",
+	} {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
+}
+
 // isQuotaExceeded 从上游错误体识别"额度/余额用尽"类错误（429/402/403 常见）。
 func isQuotaExceeded(body string) bool {
 	low := strings.ToLower(body)
@@ -809,6 +832,15 @@ func (r *Router) ForwardChat(ctx context.Context, requestBody []byte, displayMod
 	var protoKeyID int64
 	var protoKeyOwnerID int64
 	protoProvided := false
+	// 确定性模型级错误（不在套餐/需走 messages/不支持该端点）：记录首条真实原因供最终透传。
+	var detBody []byte
+	var detCtype string
+	var detChannel models.Channel
+	var detRoute models.ModelRoute
+	var detCode int
+	var detKeyID int64
+	var detKeyOwnerID int64
+	detProvided := false
 	networkAttempts := 0
 	maxNetworkAttempts := attemptBudget(cands)
 
@@ -823,7 +855,12 @@ func (r *Router) ForwardChat(ctx context.Context, requestBody []byte, displayMod
 		}
 		key, apiKey, err := r.pickKey(cand.Channel.ID, displayModel, failedKeys)
 		if err != nil {
-			lastErr = fmt.Errorf("channel %s: %v", cand.Channel.Name, err)
+			// 渠道内已无可用 Key。若本次请求已收到过上游明确响应（networkAttempts>0），
+			// 这是"该渠道的 Key 均被上游拒绝"的内部状态，不能覆盖真实原因，
+			// 否则客户端只会看到误导性的 "channel has no enabled key"。
+			if networkAttempts == 0 {
+				lastErr = fmt.Errorf("channel %s: %v", cand.Channel.Name, err)
+			}
 			excludedCh[cand.Channel.ID] = true
 			continue
 		}
@@ -899,6 +936,27 @@ func (r *Router) ForwardChat(ctx context.Context, requestBody []byte, displayMod
 		}
 		code := resp.StatusCode
 		switch {
+		case isDeterministicModelError(code, string(body)):
+			// 确定性模型级错误（模型不在套餐内 / 必须走 /messages / 不支持该端点）：
+			// 换 Key、换时间都不会好。先排除本渠道继续尝试其它候选（可能别的渠道有权限），
+			// 全部失败后原样透传上一条真实原因，避免被"无可用 Key/冷却中"覆盖。
+			networkAttempts++
+			lastNetworkErr = false
+			lastErr = fmt.Errorf("channel %s: upstream status %d: %s", cand.Channel.Name, code, truncate(string(body), 300))
+			r.recoverChannel(&cand.Channel)
+			r.pen.MarkKeySuccess(key.ID) // Key 本身有效，只是没有该模型权限
+			excludedCh[cand.Channel.ID] = true
+			if !detProvided {
+				detProvided = true
+				detCode = code
+				detBody = body
+				detCtype = resp.Headers["Content-Type"]
+				detChannel = cand.Channel
+				detRoute = cand.Route
+				detKeyID = key.ID
+				detKeyOwnerID = key.UserID
+			}
+			continue
 		case code == http.StatusTooManyRequests || code == http.StatusPaymentRequired || code == http.StatusForbidden:
 			// 429 限流 / 402/403 额度/余额/权限：均为"该 Key 所属账号"的问题。
 			// 按 Key 隔离冷却（不冷却整条渠道），避免某用户 Key 的问题拖累同渠道其它用户；
@@ -991,6 +1049,11 @@ func (r *Router) ForwardChat(ctx context.Context, requestBody []byte, displayMod
 		return &Result{StatusCode: http.StatusBadRequest, Body: protoBody, ContentType: protoCtype,
 			Channel: protoChannel, Route: protoRoute, KeyID: protoKeyID, KeyOwnerID: protoKeyOwnerID, Retries: networkAttempts}, nil
 	}
+	if detProvided {
+		// 所有候选都因确定性模型级错误（不在套餐等）失败：透传首条真实原因。
+		return &Result{StatusCode: detCode, Body: detBody, ContentType: detCtype,
+			Channel: detChannel, Route: detRoute, KeyID: detKeyID, KeyOwnerID: detKeyOwnerID, Retries: networkAttempts}, nil
+	}
 	if networkAttempts > 0 {
 		if lastNetworkErr {
 			// 全部候选都死于纯网络故障（无任何 HTTP 响应）：临时性，客户端应退避重试。
@@ -1042,6 +1105,15 @@ func (r *Router) ForwardChatStream(ctx context.Context, requestBody []byte, disp
 	var protoKeyID int64
 	var protoKeyOwnerID int64
 	protoProvided := false
+	// 确定性模型级错误（不在套餐/需走 messages/不支持该端点）：记录首条真实原因供最终透传。
+	var detBody []byte
+	var detCtype string
+	var detChannel models.Channel
+	var detRoute models.ModelRoute
+	var detCode int
+	var detKeyID int64
+	var detKeyOwnerID int64
+	detProvided := false
 	networkAttempts := 0
 	maxNetworkAttempts := attemptBudget(cands)
 
@@ -1056,7 +1128,12 @@ func (r *Router) ForwardChatStream(ctx context.Context, requestBody []byte, disp
 		}
 		key, apiKey, err := r.pickKey(cand.Channel.ID, displayModel, failedKeys)
 		if err != nil {
-			lastErr = fmt.Errorf("channel %s: %v", cand.Channel.Name, err)
+			// 渠道内已无可用 Key。若本次请求已收到过上游明确响应（networkAttempts>0），
+			// 这是"该渠道的 Key 均被上游拒绝"的内部状态，不能覆盖真实原因，
+			// 否则客户端只会看到误导性的 "channel has no enabled key"。
+			if networkAttempts == 0 {
+				lastErr = fmt.Errorf("channel %s: %v", cand.Channel.Name, err)
+			}
 			excludedCh[cand.Channel.ID] = true
 			continue
 		}
@@ -1102,6 +1179,24 @@ func (r *Router) ForwardChatStream(ctx context.Context, requestBody []byte, disp
 			bodyStr := truncate(string(se.Body), 300)
 			lastNetworkErr = false // 上游已响应：非纯网络故障
 			switch {
+			case isDeterministicModelError(code, string(se.Body)):
+				// 确定性模型级错误（不在套餐 / 需走 /messages / 不支持该端点）：
+				// 先排除本渠道继续尝试其它候选，全部失败后再透传真实原因。
+				networkAttempts++
+				lastErr = fmt.Errorf("channel %s: upstream status %d: %s", cand.Channel.Name, code, bodyStr)
+				r.recoverChannel(&cand.Channel)
+				r.pen.MarkKeySuccess(key.ID)
+				excludedCh[cand.Channel.ID] = true
+				if !detProvided {
+					detProvided = true
+					detCode = code
+					detBody = se.Body
+					detCtype = se.HeaderMap["Content-Type"]
+					detChannel = cand.Channel
+					detRoute = cand.Route
+					detKeyID = key.ID
+					detKeyOwnerID = key.UserID
+				}
 			case code == http.StatusBadRequest && bytes.Contains(se.Body, []byte(protoUnsupportedMarker)):
 				// 模型不支持当前调用协议：确定性模型级错误。标记拒权快速跳过、不误伤渠道，记录体供透传。
 				networkAttempts++
@@ -1217,6 +1312,11 @@ func (r *Router) ForwardChatStream(ctx context.Context, requestBody []byte, disp
 		// 确定性协议错误：把上游 400 原样透传，客户端看到明确原因即停止无谓重试。
 		return &StreamResult{StatusCode: http.StatusBadRequest, ContentType: protoCtype, Passthrough: protoBody,
 			Channel: protoChannel, Route: protoRoute, KeyID: protoKeyID, KeyOwnerID: protoKeyOwnerID, Retries: networkAttempts}, nil
+	}
+	if detProvided {
+		// 所有候选都因确定性模型级错误（不在套餐等）失败：透传首条真实原因。
+		return &StreamResult{StatusCode: detCode, ContentType: detCtype, Passthrough: detBody,
+			Channel: detChannel, Route: detRoute, KeyID: detKeyID, KeyOwnerID: detKeyOwnerID, Retries: networkAttempts}, nil
 	}
 	if networkAttempts > 0 {
 		if lastNetworkErr {
