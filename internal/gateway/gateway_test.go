@@ -31,6 +31,9 @@ type testEnv struct {
 	uh     *gin.Engine
 	db     *sql.DB
 	userID int64
+	t      *testing.T
+	// upstreamURL 是主测试渠道的上游地址（routeUpstream 复用它建额外渠道）。
+	upstreamURL string
 }
 
 // newTestEnv upstreamURL 非空时同时创建指向该 httptest 的渠道、模型路由与加密 Key。
@@ -79,7 +82,7 @@ func newTestEnv(t *testing.T, upstreamURL string) *testEnv {
 	t.Cleanup(func() { bus.Close() })
 	uh := gin.New()
 	Register(uh.Group("/v1"), a, bus, router.NewPenalizer(), nil)
-	return &testEnv{a: a, bus: bus, uh: uh, db: db, userID: uid}
+	return &testEnv{a: a, bus: bus, uh: uh, db: db, userID: uid, t: t, upstreamURL: upstreamURL}
 }
 
 func (e *testEnv) setCallsSpent(n int64) {

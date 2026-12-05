@@ -30,6 +30,9 @@ func Register(v1 *gin.RouterGroup, a *app.App, bus *logbus.Bus, pen *router.Pena
 	v1.Use(gatewayAuth(a, rl))
 	v1.GET("/models", handleListModels(a))
 	v1.POST("/chat/completions", handleForward(a, bus, pen, "/v1/chat/completions"))
+	// Anthropic Messages 入口：Claude 系列在 commandcode 等上游只接受 /messages 形态，
+	// 请求/响应原样透传（路由层只重写 model），鉴权同时接受 Bearer 与 x-api-key。
+	v1.POST("/messages", handleForward(a, bus, pen, "/v1/messages"))
 	v1.POST("/completions", handleForward(a, bus, pen, "/v1/completions"))
 	v1.POST("/embeddings", handleForward(a, bus, pen, "/v1/embeddings"))
 	v1.POST("/responses", handleResponses(a, bus, pen))
@@ -48,6 +51,11 @@ const ctxUserKey = "llmgate.user"
 func gatewayAuth(a *app.App, rl *RateLimiter) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token := bearerValue(c.GetHeader("Authorization"))
+		if token == "" && strings.HasSuffix(c.Request.URL.Path, "/messages") {
+			// Anthropic 官方 SDK 默认用 x-api-key 头鉴权；仅对 /messages 入口接受，
+			// 兼容 Claude Code 等原生客户端。
+			token = strings.TrimSpace(c.GetHeader("x-api-key"))
+		}
 		if token == "" && websocket.IsWebSocketUpgrade(c.Request) {
 			// 浏览器 WebSocket 无法设置自定义头：允许短时 ek_ 会话令牌走 query。
 			token = c.Query("api_key")
@@ -151,6 +159,9 @@ var passThroughDefault = map[string]bool{
 	"openai-request-id":   true,
 	"x-request-id":        true,
 	"x-conversation-id":   true,
+	// Anthropic Messages 协议头：上游据此选择 API 版本/特性开关，必须原样透传。
+	"anthropic-version": true,
+	"anthropic-beta":    true,
 }
 
 // buildPassHeaders 从客户端请求头中提取需要透传给上游的头（内置白名单），大小写不敏感。
@@ -426,22 +437,35 @@ func handleStreamRoute(c *gin.Context, a *app.App, bus *logbus.Bus, rt *router.R
 }
 
 // parseUsage 从（非流式）上游响应体解析 usage。
+// 同时兼容 OpenAI（prompt_tokens/completion_tokens）与 Anthropic（input_tokens/output_tokens）。
 func parseUsage(body []byte, l *models.RequestLog) {
 	var up struct {
 		Usage struct {
 			PromptTokens     int64 `json:"prompt_tokens"`
 			CompletionTokens int64 `json:"completion_tokens"`
 			TotalTokens      int64 `json:"total_tokens"`
+			InputTokens      int64 `json:"input_tokens"`
+			OutputTokens     int64 `json:"output_tokens"`
 		} `json:"usage"`
 	}
-	if err := json.Unmarshal(body, &up); err == nil && up.Usage.TotalTokens > 0 {
-		l.PromptTokens = up.Usage.PromptTokens
-		l.CompletionTokens = up.Usage.CompletionTokens
-		l.TotalTokens = up.Usage.TotalTokens
+	if err := json.Unmarshal(body, &up); err != nil {
+		return
 	}
+	u := up.Usage
+	p, c := u.PromptTokens, u.CompletionTokens
+	if p == 0 && c == 0 { // Anthropic Messages 形态
+		p, c = u.InputTokens, u.OutputTokens
+	}
+	if p == 0 && c == 0 {
+		return
+	}
+	l.PromptTokens = p
+	l.CompletionTokens = c
+	l.TotalTokens = p + c
 }
 
 // parseUsageFromSSE 从 SSE 文本中提取最后一个包含 usage 的 data 块（需客户端开启 stream_options.include_usage）。
+// 同时兼容 OpenAI 与 Anthropic 两种 usage 字段命名。
 func parseUsageFromSSE(buf []byte, l *models.RequestLog) {
 	for _, line := range strings.Split(string(buf), "\n") {
 		line = strings.TrimSpace(line)
@@ -454,13 +478,23 @@ func parseUsageFromSSE(buf []byte, l *models.RequestLog) {
 				PromptTokens     int64 `json:"prompt_tokens"`
 				CompletionTokens int64 `json:"completion_tokens"`
 				TotalTokens      int64 `json:"total_tokens"`
+				InputTokens      int64 `json:"input_tokens"`
+				OutputTokens     int64 `json:"output_tokens"`
 			} `json:"usage"`
 		}
-		if err := json.Unmarshal([]byte(payload), &u); err == nil && u.Usage.TotalTokens > 0 {
-			l.PromptTokens = u.Usage.PromptTokens
-			l.CompletionTokens = u.Usage.CompletionTokens
-			l.TotalTokens = u.Usage.TotalTokens
+		if err := json.Unmarshal([]byte(payload), &u); err != nil {
+			continue
 		}
+		p, c := u.Usage.PromptTokens, u.Usage.CompletionTokens
+		if p == 0 && c == 0 { // Anthropic：input_tokens/output_tokens
+			p, c = u.Usage.InputTokens, u.Usage.OutputTokens
+		}
+		if p == 0 && c == 0 {
+			continue
+		}
+		l.PromptTokens = p
+		l.CompletionTokens = c
+		l.TotalTokens = p + c
 	}
 }
 
