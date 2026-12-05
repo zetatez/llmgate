@@ -45,21 +45,43 @@ func escapeJSON(s string) string {
 	return r.Replace(s)
 }
 
-// ParseModels 解析标准 OpenAI /v1/models 响应，返回模型 id 列表。
-func ParseModels(body []byte) ([]string, error) {
+// ModelInfo 描述上游 /v1/models 返回的单个模型。
+type ModelInfo struct {
+	ID   string `json:"id"`
+	Name string `json:"name"` // 厂商展示名（可选），如 DeepSeek-V4.1-Flash
+}
+
+// ParseModelList 解析标准 OpenAI /v1/models 响应，返回模型 id 与展示名。
+// 展示名用于跨渠道识别"同一个模型"：不同渠道对同一模型的上游 id 往往不同
+// （deepseek-flash vs deepseek/deepseek-v4.1-flash），但展示名通常一致。
+func ParseModelList(body []byte) ([]ModelInfo, error) {
 	var resp struct {
 		Data []struct {
-			ID string `json:"id"`
+			ID   string `json:"id"`
+			Name string `json:"name"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return nil, err
 	}
-	out := make([]string, 0, len(resp.Data))
+	out := make([]ModelInfo, 0, len(resp.Data))
 	for _, m := range resp.Data {
 		if m.ID != "" {
-			out = append(out, m.ID)
+			out = append(out, ModelInfo{ID: m.ID, Name: m.Name})
 		}
+	}
+	return out, nil
+}
+
+// ParseModels 解析标准 OpenAI /v1/models 响应，返回模型 id 列表。
+func ParseModels(body []byte) ([]string, error) {
+	list, err := ParseModelList(body)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(list))
+	for _, m := range list {
+		out = append(out, m.ID)
 	}
 	return out, nil
 }

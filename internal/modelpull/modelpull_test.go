@@ -65,6 +65,19 @@ func modelsResp(models ...string) *adapter.Response {
 	return &adapter.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader([]byte(body))), Headers: map[string]string{}}
 }
 
+// modelsRespNamed 构造带官方展示名（name）的 /v1/models 响应。
+func modelsRespNamed(pairs ...[2]string) *adapter.Response {
+	body := `{"data":[`
+	for i, p := range pairs {
+		if i > 0 {
+			body += `,`
+		}
+		body += `{"id":"` + p[0] + `","name":"` + p[1] + `"}`
+	}
+	body += `]}`
+	return &adapter.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader([]byte(body))), Headers: map[string]string{}}
+}
+
 func statusResp(code int, body, ct string) *adapter.Response {
 	if ct == "" {
 		ct = "application/json"
@@ -148,6 +161,80 @@ func TestPullChannelRemovesStaleAndBare(t *testing.T) {
 	}
 	if ok, _ := store.RouteExists(a.DB, chID, "deepseek/deepseek-v4-flash", "deepseek-v4-flash"); !ok {
 		t.Fatal("namespaced route should exist")
+	}
+}
+
+func TestPullChannelReusesCanonicalDisplayName(t *testing.T) {
+	a := newApp(t)
+	// 旧渠道（已停用）历史路由：上游 id 就是 vendor/model，对外名即 canonical。
+	_, oldChID := addChannel(t, a, "fb1")
+	if _, err := store.CreateModelRoute(a.DB, &models.ModelRoute{
+		DisplayName: "deepseek/deepseek-v4.1-flash", ChannelID: oldChID,
+		UpstreamModel: "deepseek/deepseek-v4.1-flash", Priority: 0, Weight: 1, Enabled: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ch, chID := addChannel(t, a, "fb2")
+	// 新渠道上游 id 不同（deepseek-flash），但官方展示名相同（DeepSeek-V4.1-Flash）。
+	newFake("fb2", func() *adapter.Response {
+		return modelsRespNamed([2]string{"deepseek-flash", "DeepSeek-V4.1-Flash"})
+	}, nil)
+
+	if _, err := PullChannel(context.Background(), a, ch, Options{}); err != nil {
+		t.Fatalf("pull: %v", err)
+	}
+	if ok, _ := store.RouteExists(a.DB, chID, "deepseek/deepseek-v4.1-flash", "deepseek-flash"); !ok {
+		t.Fatal("should mount new upstream id under the established display name")
+	}
+	if ok, _ := store.RouteExists(a.DB, chID, "deepseek/deepseek-flash", "deepseek-flash"); ok {
+		t.Fatal("should not mint a second downstream name when a canonical one exists")
+	}
+}
+
+func TestPullChannelBackfillsUpstreamName(t *testing.T) {
+	a := newApp(t)
+	ch, chID := addChannel(t, a, "fb3")
+	if _, err := store.CreateModelRoute(a.DB, &models.ModelRoute{
+		DisplayName: "deepseek/deepseek-flash", ChannelID: chID,
+		UpstreamModel: "deepseek-flash", Priority: 0, Weight: 1, Enabled: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	newFake("fb3", func() *adapter.Response {
+		return modelsRespNamed([2]string{"deepseek-flash", "DeepSeek-V4.1-Flash"})
+	}, nil)
+	if _, err := PullChannel(context.Background(), a, ch, Options{}); err != nil {
+		t.Fatalf("pull: %v", err)
+	}
+	routes, err := store.ListModelRoutes(a.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, r := range routes {
+		if r.ChannelID == chID && r.UpstreamModel == "deepseek-flash" && r.UpstreamName == "DeepSeek-V4.1-Flash" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("existing route should have upstream_name backfilled")
+	}
+}
+
+func TestNormalizeModelName(t *testing.T) {
+	cases := []struct{ a, b string }{
+		{"DeepSeek-V4.1-Flash", "deepseek-v4.1-flash"},
+		{"deepseek/deepseek-v4.1-flash", "deepseek-v4-1-flash"},
+		{"DeepSeek_V4_1_Flash", "deepseek-v4-1-flash"},
+	}
+	for _, c := range cases {
+		if got, want := normalizeTight(c.a), normalizeTight(c.b); got != want {
+			t.Fatalf("normalizeTight(%q)=%q want %q", c.a, got, want)
+		}
+	}
+	if normalizeLoose("deepseek-v4.1-flash") != normalizeLoose("deepseekv41flash") {
+		t.Fatal("loose normalization should drop separators")
 	}
 }
 

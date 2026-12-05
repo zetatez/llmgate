@@ -27,6 +27,7 @@ type routeJSON struct {
 	ChannelEnabled   int    `json:"channel_enabled"`   // 所属渠道是否启用
 	EffectiveEnabled int    `json:"effective_enabled"` // 有效 = 路由启用 AND 渠道启用
 	UpstreamModel    string `json:"upstream_model"`
+	UpstreamName     string `json:"upstream_name"`
 	Priority         int    `json:"priority"`
 	Weight           int    `json:"weight"`
 	Enabled          int    `json:"enabled"`
@@ -40,7 +41,7 @@ func toRouteJSON(r *models.ModelRoute, chName string, chEnabled int) routeJSON {
 	return routeJSON{
 		ID: r.ID, DisplayName: r.DisplayName, ChannelID: r.ChannelID, ChannelName: chName,
 		ChannelEnabled: chEnabled, EffectiveEnabled: eff,
-		UpstreamModel: r.UpstreamModel, Priority: r.Priority, Weight: r.Weight, Enabled: r.Enabled,
+		UpstreamModel: r.UpstreamModel, UpstreamName: r.UpstreamName, Priority: r.Priority, Weight: r.Weight, Enabled: r.Enabled,
 	}
 }
 

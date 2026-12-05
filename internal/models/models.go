@@ -76,6 +76,7 @@ type ModelRoute struct {
 	DisplayName   string `json:"display_name"`
 	ChannelID     int64  `json:"channel_id"`
 	UpstreamModel string `json:"upstream_model"`
+	UpstreamName  string `json:"upstream_name"` // 上游官方展示名（如 DeepSeek-V4.1-Flash），用于跨渠道识别同一模型
 	Priority      int    `json:"priority"`
 	Weight        int    `json:"weight"`
 	Enabled       int    `json:"enabled"`

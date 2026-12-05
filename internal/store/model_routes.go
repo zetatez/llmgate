@@ -8,7 +8,7 @@ import (
 	"llmgate/internal/models"
 )
 
-const routeCols = `id, display_name, channel_id, upstream_model, priority, weight, enabled, created_at, updated_at`
+const routeCols = `id, display_name, channel_id, upstream_model, upstream_name, priority, weight, enabled, created_at, updated_at`
 
 // ListModelRoutes 返回全部模型路由。
 func ListModelRoutes(db *sql.DB) ([]*models.ModelRoute, error) {
@@ -20,7 +20,7 @@ func ListModelRoutes(db *sql.DB) ([]*models.ModelRoute, error) {
 	var out []*models.ModelRoute
 	for rows.Next() {
 		r := &models.ModelRoute{}
-		if err := rows.Scan(&r.ID, &r.DisplayName, &r.ChannelID, &r.UpstreamModel, &r.Priority, &r.Weight, &r.Enabled, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.DisplayName, &r.ChannelID, &r.UpstreamModel, &r.UpstreamName, &r.Priority, &r.Weight, &r.Enabled, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -38,7 +38,7 @@ func ListRoutesForModel(db *sql.DB, displayName string) ([]*models.ModelRoute, e
 	var out []*models.ModelRoute
 	for rows.Next() {
 		r := &models.ModelRoute{}
-		if err := rows.Scan(&r.ID, &r.DisplayName, &r.ChannelID, &r.UpstreamModel, &r.Priority, &r.Weight, &r.Enabled, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.DisplayName, &r.ChannelID, &r.UpstreamModel, &r.UpstreamName, &r.Priority, &r.Weight, &r.Enabled, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -49,9 +49,9 @@ func ListRoutesForModel(db *sql.DB, displayName string) ([]*models.ModelRoute, e
 // CreateModelRoute 插入路由。
 func CreateModelRoute(db *sql.DB, r *models.ModelRoute) (int64, error) {
 	res, err := db.Exec(`
-		INSERT INTO model_routes (display_name, channel_id, upstream_model, priority, weight, enabled, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.DisplayName, r.ChannelID, r.UpstreamModel, r.Priority, r.Weight, r.Enabled,
+		INSERT INTO model_routes (display_name, channel_id, upstream_model, upstream_name, priority, weight, enabled, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.DisplayName, r.ChannelID, r.UpstreamModel, r.UpstreamName, r.Priority, r.Weight, r.Enabled,
 		models.Now(), models.Now())
 	if err != nil {
 		return 0, err
@@ -62,8 +62,8 @@ func CreateModelRoute(db *sql.DB, r *models.ModelRoute) (int64, error) {
 // UpdateModelRoute 更新路由。
 func UpdateModelRoute(db *sql.DB, r *models.ModelRoute) error {
 	res, err := db.Exec(`
-		UPDATE model_routes SET display_name=?, channel_id=?, upstream_model=?, priority=?, weight=?, enabled=?, updated_at=? WHERE id=?`,
-		r.DisplayName, r.ChannelID, r.UpstreamModel, r.Priority, r.Weight, r.Enabled,
+		UPDATE model_routes SET display_name=?, channel_id=?, upstream_model=?, upstream_name=?, priority=?, weight=?, enabled=?, updated_at=? WHERE id=?`,
+		r.DisplayName, r.ChannelID, r.UpstreamModel, r.UpstreamName, r.Priority, r.Weight, r.Enabled,
 		models.Now(), r.ID)
 	if err != nil {
 		return err
@@ -90,7 +90,7 @@ func DeleteModelRoute(db *sql.DB, id int64) error {
 func GetModelRoute(db *sql.DB, id int64) (*models.ModelRoute, error) {
 	row := db.QueryRow(`SELECT `+routeCols+` FROM model_routes WHERE id=?`, id)
 	r := &models.ModelRoute{}
-	err := row.Scan(&r.ID, &r.DisplayName, &r.ChannelID, &r.UpstreamModel, &r.Priority, &r.Weight, &r.Enabled, &r.CreatedAt, &r.UpdatedAt)
+	err := row.Scan(&r.ID, &r.DisplayName, &r.ChannelID, &r.UpstreamModel, &r.UpstreamName, &r.Priority, &r.Weight, &r.Enabled, &r.CreatedAt, &r.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -129,6 +129,17 @@ func RouteExists(db *sql.DB, channelID int64, displayName, upstreamModel string)
 	err := db.QueryRow(`SELECT COUNT(1) FROM model_routes WHERE channel_id=? AND display_name=? AND upstream_model=?`,
 		channelID, displayName, upstreamModel).Scan(&n)
 	return n > 0, err
+}
+
+// SetRouteUpstreamName 回填/更新路由记录的上游官方展示名（幂等）。
+// 只在缺失或变化时更新，避免每次拉取都刷新 updated_at。
+func SetRouteUpstreamName(db *sql.DB, channelID int64, displayName, upstreamModel, upstreamName string) error {
+	_, err := db.Exec(`
+		UPDATE model_routes SET upstream_name=?, updated_at=?
+		WHERE channel_id=? AND display_name=? AND upstream_model=?
+		  AND upstream_name<>?`,
+		upstreamName, models.Now(), channelID, displayName, upstreamModel, upstreamName)
+	return err
 }
 
 // RemoveStaleRoutes 删除该渠道下已失效的自动路由：上游已不存在的模型。
