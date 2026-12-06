@@ -68,7 +68,7 @@ async function onUserSubmit() {
       <div class="brand">
         <span class="logo-mark">LG</span>
         <div class="brand-text">
-          <h2 class="title">LLM Gate</h2>
+          <h2 class="title">LLMGate</h2>
           <p class="subtitle">Sign in to continue</p>
         </div>
       </div>

@@ -1,4 +1,4 @@
-# llmgate
+# LLMGate
 
 A multi-user, OpenAI-compatible gateway that routes each user's traffic through the upstream API keys they contributed. Go + SQLite, single container, embedded admin UI.
 

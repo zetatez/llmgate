@@ -1,6 +1,6 @@
 # 部署指南
 
-llmgate 是一个**单容器**应用（Go 后端 + 内嵌 Vue 前端），部署极简。推荐 Docker Compose 方式，适合 VPS / NAS / 家宽小主机。
+LLMGate 是一个**单容器**应用（Go 后端 + 内嵌 Vue 前端），部署极简。推荐 Docker Compose 方式，适合 VPS / NAS / 家宽小主机。
 
 ## 一、Docker Compose 部署（推荐）
 
