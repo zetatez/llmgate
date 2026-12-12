@@ -26,12 +26,12 @@ const testToken = "sk-test123"
 
 // testEnv 为单个用例组装一份独立环境：内存 SQLite + app + gin 路由（含 openai 上游适配器注册）。
 type testEnv struct {
-	a      *app.App
-	bus    *logbus.Bus
-	uh     *gin.Engine
-	db     *sql.DB
-	userID int64
-	t      *testing.T
+	a       *app.App
+	bus     *logbus.Bus
+	uh      *gin.Engine
+	db      *sql.DB
+	tokenID int64
+	t       *testing.T
 	// upstreamURL 是主测试渠道的上游地址（routeUpstream 复用它建额外渠道）。
 	upstreamURL string
 }
@@ -44,6 +44,8 @@ func newTestEnv(t *testing.T, upstreamURL string) *testEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// :memory: 的每个连接是独立库，固定单连接以免后台/异步写入落到另一个空库。
+	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { db.Close() })
 	if err := store.Migrate(db); err != nil {
 		t.Fatal(err)
@@ -54,8 +56,8 @@ func newTestEnv(t *testing.T, upstreamURL string) *testEnv {
 		t.Fatal(err)
 	}
 	tokenEnc, _ := a.Secret.Encrypt(testToken)
-	uid, err := store.CreateUser(db, &models.User{
-		Name: "tester", TokenHash: app.HashToken(testToken), TokenEnc: tokenEnc, Status: 1,
+	uid, err := store.CreateGatewayToken(db, &models.GatewayToken{
+		Name: "tester", TokenHash: app.HashToken(testToken), TokenEnc: tokenEnc, Enabled: 1,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +76,7 @@ func newTestEnv(t *testing.T, upstreamURL string) *testEnv {
 			t.Fatal(err)
 		}
 		enc, _ := a.Secret.Encrypt("sk-upstream")
-		if err := store.AddChannelKeys(db, chID, []store.KeyInput{{UserID: uid, Encrypted: enc}}); err != nil {
+		if err := store.AddChannelKeys(db, chID, []store.KeyInput{{Encrypted: enc}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -82,15 +84,11 @@ func newTestEnv(t *testing.T, upstreamURL string) *testEnv {
 	t.Cleanup(func() { bus.Close() })
 	uh := gin.New()
 	Register(uh.Group("/v1"), a, bus, router.NewPenalizer(), nil)
-	return &testEnv{a: a, bus: bus, uh: uh, db: db, userID: uid, t: t, upstreamURL: upstreamURL}
-}
-
-func (e *testEnv) setCallsSpent(n int64) {
-	_, _ = e.db.Exec(`UPDATE users SET calls_spent=? WHERE id=?`, n, e.userID)
+	return &testEnv{a: a, bus: bus, uh: uh, db: db, tokenID: uid, t: t, upstreamURL: upstreamURL}
 }
 
 func (e *testEnv) setStatus(status int) {
-	_, _ = e.db.Exec(`UPDATE users SET status=? WHERE id=?`, status, e.userID)
+	_, _ = e.db.Exec(`UPDATE gateway_tokens SET enabled=? WHERE id=?`, status, e.tokenID)
 }
 
 func (e *testEnv) do(method, path, body string, token string) *httptest.ResponseRecorder {

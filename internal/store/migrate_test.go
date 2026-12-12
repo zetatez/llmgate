@@ -26,7 +26,7 @@ func TestMigrateIdempotent(t *testing.T) {
 	}
 }
 
-func TestMigrateBackfillsLegacyTokens(t *testing.T) {
+func TestMigrateBackfillsGatewayTokenFromLegacyUser(t *testing.T) {
 	db, err := Open(":memory:")
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -36,18 +36,8 @@ func TestMigrateBackfillsLegacyTokens(t *testing.T) {
 		version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL DEFAULT 0)`); err != nil {
 		t.Fatalf("create schema_migrations: %v", err)
 	}
-	// 只应用 1..8 的历史迁移，模拟升级前的旧库
-	entries, err := migrationsFS.ReadDir("migrations")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".sql") && versionOf(e.Name()) <= 8 {
-			names = append(names, e.Name())
-		}
-	}
-	sort.Slice(names, func(i, j int) bool { return versionOf(names[i]) < versionOf(names[j]) })
+	// 只应用 1..23 的历史迁移，模拟升级前的多用户旧库。
+	names := migrationNamesUpTo(t, 23)
 	for _, name := range names {
 		sqlBytes, err := migrationsFS.ReadFile("migrations/" + name)
 		if err != nil {
@@ -57,37 +47,56 @@ func TestMigrateBackfillsLegacyTokens(t *testing.T) {
 			t.Fatalf("apply %s: %v", name, err)
 		}
 	}
-	// 旧式用户：只有 token_hash/token_enc
+	// 旧式用户：只有 token_hash/token_enc，没有登录名。
 	if _, err := db.Exec(`INSERT INTO users (name, token_hash, token_enc, status, created_at, updated_at)
 		VALUES ('old', 'legacyhash', 'legacyenc', 1, 0, 0)`); err != nil {
 		t.Fatal(err)
 	}
 
-	// 升级到最新（应用 009/010/011，等价于 Migrate 恰好要跑的那几步）
-	for _, name := range []string{"009_multiuser.sql", "010_sessions.sql", "012_token_in_users.sql", "013_channel_owner.sql", "014_ledger.sql", "015_ledger_baseline.sql", "016_ledger_baseline_offset.sql"} {
-		sqlBytes, err := migrationsFS.ReadFile("migrations/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec(string(sqlBytes)); err != nil {
-			t.Fatalf("apply %s: %v", name, err)
-		}
+	// 应用 024：用户令牌应迁移到 gateway_tokens，users 表被删除。
+	sqlBytes, err := migrationsFS.ReadFile("migrations/024_single_user.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(string(sqlBytes)); err != nil {
+		t.Fatalf("apply 024: %v", err)
 	}
 
-	// 旧令牌被回填进 user_tokens，升级后客户端继续可用
-	// 011 后令牌回到 users 表：直接查 users
 	var h, enc string
-	if err := db.QueryRow(`SELECT token_hash, token_enc FROM users WHERE name='old'`).Scan(&h, &enc); err != nil {
-		t.Fatalf("legacy token not moved to users: %v", err)
+	if err := db.QueryRow(`SELECT token_hash, token_enc FROM gateway_tokens WHERE name='old'`).Scan(&h, &enc); err != nil {
+		t.Fatalf("legacy token not moved to gateway_tokens: %v", err)
 	}
 	if h != "legacyhash" || enc != "legacyenc" {
 		t.Fatalf("token after migration = %q/%q, want legacyhash/legacyenc", h, enc)
 	}
-	// GetUserByTokenHash 可解析迁移后的令牌
-	u, err := GetUserByTokenHash(db, "legacyhash")
-	if err != nil || u == nil || u.Name != "old" {
-		t.Fatalf("resolve migrated token: user=%+v err=%v", u, err)
+	tok, err := GetGatewayTokenByHash(db, "legacyhash")
+	if err != nil || tok == nil || tok.Name != "old" {
+		t.Fatalf("resolve migrated token: token=%+v err=%v", tok, err)
 	}
+	var usersTable int
+	if err := db.QueryRow(`SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='users'`).Scan(&usersTable); err != nil {
+		t.Fatal(err)
+	}
+	if usersTable != 0 {
+		t.Fatal("users table should be dropped after 024")
+	}
+}
+
+// migrationNamesUpTo 返回版本号 <= max 的迁移文件名（升序）。
+func migrationNamesUpTo(t *testing.T, max int64) []string {
+	t.Helper()
+	entries, err := migrationsFS.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".sql") && versionOf(e.Name()) <= max {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Slice(names, func(i, j int) bool { return versionOf(names[i]) < versionOf(names[j]) })
+	return names
 }
 
 func TestVersionOf(t *testing.T) {

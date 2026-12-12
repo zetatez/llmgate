@@ -1,16 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { channelsApi, logsApi, portalApi, usersApi } from '../api'
-import type { RequestLog, User } from '../api'
+import { channelsApi, logsApi } from '../api'
+import type { RequestLog } from '../api'
 
 const props = defineProps<{
-  scope?: 'admin' | 'user'
   compact?: boolean
   dense?: boolean
   fill?: boolean
 }>()
-const isUser = computed(() => props.scope === 'user')
 const compact = computed(() => !!props.compact)
 const dense = computed(() => !!props.dense)
 const fill = computed(() => !!props.fill)
@@ -21,9 +19,7 @@ const status = ref('')
 const displayModel = ref('')
 const range = ref<[Date, Date] | null>(null)
 const channelFilter = ref<number | ''>('')
-const userId = ref<number | ''>('')
 const channels = ref<Array<{ id: number; name: string }>>([])
-const users = ref<User[]>([])
 const page = ref(1)
 const size = ref(50)
 const total = ref(0)
@@ -41,7 +37,6 @@ function baseParams(): Record<string, string | number> {
   if (status.value) params.status = status.value
   if (displayModel.value) params.display_model = displayModel.value
   if (channelFilter.value) params.channel_id = channelFilter.value
-  if (!isUser.value && userId.value) params.user_id = userId.value
   if (range.value && range.value.length === 2) {
     params.from = Math.floor(range.value[0].getTime() / 1000)
     // 结束时间包含当前分钟
@@ -60,7 +55,6 @@ function resetFilters() {
   displayModel.value = ''
   range.value = null
   channelFilter.value = ''
-  userId.value = ''
   page.value = 1
   load()
 }
@@ -71,7 +65,7 @@ async function loadLatest() {
   loading.value = true
   try {
     const params: Record<string, string | number> = { limit: 100, offset: 0 }
-    list.value = isUser.value ? await portalApi.logs(params as any) : await logsApi.list(params)
+    list.value = await logsApi.list(params)
   } finally {
     loading.value = false
   }
@@ -82,8 +76,8 @@ async function loadPage() {
   loading.value = true
   try {
     const params = { ...baseParams(), limit: size.value, offset: (page.value - 1) * size.value }
-    list.value = isUser.value ? await portalApi.logs(params as any) : await logsApi.list(params)
-    total.value = isUser.value ? await portalApi.logsCount(params as any) : await logsApi.count(baseParams())
+    list.value = await logsApi.list(params)
+    total.value = await logsApi.count(baseParams())
   } finally {
     loading.value = false
   }
@@ -95,8 +89,7 @@ async function load() {
 
 async function loadFilters() {
   try {
-    channels.value = isUser.value ? await portalApi.channels() : await channelsApi.list()
-    if (!isUser.value) users.value = await usersApi.list()
+    channels.value = await channelsApi.list()
   } catch {
     /* filters are optional */
   }
@@ -139,7 +132,6 @@ onMounted(async () => {
           Recent requests<span v-if="list.length" class="panel-count"> · latest {{ list.length }}</span>
         </div>
         <el-button
-          v-if="!isUser"
           link
           type="primary"
           size="small"
@@ -166,16 +158,6 @@ onMounted(async () => {
         <el-select v-model="channelFilter" placeholder="Channel" clearable filterable style="width: 140px">
           <el-option v-for="c in channels" :key="c.id" :label="c.name" :value="c.id" />
         </el-select>
-        <el-select
-          v-if="!isUser"
-          v-model="userId"
-          placeholder="User"
-          clearable
-          filterable
-          style="width: 140px"
-        >
-          <el-option v-for="u in users" :key="u.id" :label="u.username || u.name" :value="u.id" />
-        </el-select>
         <el-date-picker
           v-model="range"
           type="datetimerange"
@@ -186,7 +168,7 @@ onMounted(async () => {
         />
         <el-button type="primary" @click="search">Search</el-button>
         <el-button @click="resetFilters">Reset</el-button>
-        <el-button v-if="!isUser" size="small" :loading="clearing" :disabled="clearing" @click="clearCooldowns">
+        <el-button size="small" :loading="clearing" :disabled="clearing" @click="clearCooldowns">
           {{ clearing ? 'Clearing…' : 'Clear cooldowns' }}
         </el-button>
         <el-select v-model="size" style="width: 120px" @change="onSizeChange">
@@ -209,9 +191,6 @@ onMounted(async () => {
         <template #default="{ row }">{{ fmtTime(row.created_at) }}</template>
       </el-table-column>
       <el-table-column prop="display_model" label="Model" width="200" show-overflow-tooltip />
-      <el-table-column v-if="!isUser" label="User" min-width="120" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.user_name || '—' }}</template>
-      </el-table-column>
       <el-table-column label="Channel" width="120" show-overflow-tooltip>
         <template #default="{ row }">{{ row.channel_name || `#${row.channel_id}` }}</template>
       </el-table-column>

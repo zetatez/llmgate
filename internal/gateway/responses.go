@@ -21,7 +21,6 @@ import (
 	"llmgate/internal/logbus"
 	"llmgate/internal/models"
 	"llmgate/internal/router"
-	"llmgate/internal/store"
 )
 
 // responsesBody 是 Responses API 请求体中最常用的字段。
@@ -55,11 +54,10 @@ func handleResponses(a *app.App, bus *logbus.Bus, pen *router.Penalizer) gin.Han
 			return
 		}
 
-		userAny, _ := c.Get(ctxUserKey)
-		user := userAny.(*models.User)
-		rt := router.New(a, pen).SetUser(user.ID)
+		tokenAny, _ := c.Get(ctxTokenKey)
+		gwToken := tokenAny.(*models.GatewayToken)
+		rt := router.New(a, pen)
 		logEntry := &models.RequestLog{
-			UserID:       user.ID,
 			DisplayModel: rb.Model,
 			Stream:       boolToInt(rb.Stream),
 			CreatedAt:    models.Now(),
@@ -67,7 +65,7 @@ func handleResponses(a *app.App, bus *logbus.Bus, pen *router.Penalizer) gin.Han
 		passHeaders := buildPassHeaders(c.Request.Header)
 		// opencode 上游要求 x-opencode-session；客户端(如 Codex)没带时按用户+模型派生稳定值
 		if _, ok := passHeaders["x-opencode-session"]; !ok {
-			passHeaders["x-opencode-session"] = fmt.Sprintf("llmgate-%d-%s", user.ID, rb.Model)
+			passHeaders["x-opencode-session"] = fmt.Sprintf("llmgate-%d-%s", gwToken.ID, rb.Model)
 		}
 
 		// 翻译 Responses 请求 → 内部 chat 请求体
@@ -97,7 +95,6 @@ func responsesPlain(c *gin.Context, a *app.App, bus *logbus.Bus, rt *router.Rout
 	if res != nil {
 		logEntry.ChannelID = res.Channel.ID
 		logEntry.KeyID = res.KeyID
-		logEntry.KeyOwnerID = res.KeyOwnerID
 		logEntry.UpstreamModel = res.Route.UpstreamModel
 		logEntry.Status = successOrError(res.StatusCode)
 		if logEntry.Status == "error" {
@@ -157,7 +154,6 @@ func responsesStream(c *gin.Context, a *app.App, bus *logbus.Bus, rt *router.Rou
 		}
 		finalizeLog(a, bus, logEntry)
 		if logEntry.Status == "success" {
-			_ = store.ApplyUsage(a.DB, logEntry.UserID, logEntry.KeyOwnerID, logEntry.PromptTokens, logEntry.CompletionTokens)
 		}
 		ct := sr.ContentType
 		if ct == "" {
@@ -169,7 +165,6 @@ func responsesStream(c *gin.Context, a *app.App, bus *logbus.Bus, rt *router.Rou
 	if sr != nil {
 		logEntry.ChannelID = sr.Channel.ID
 		logEntry.KeyID = sr.KeyID
-		logEntry.KeyOwnerID = sr.KeyOwnerID
 		logEntry.UpstreamModel = sr.Route.UpstreamModel
 	}
 
@@ -281,7 +276,6 @@ func responsesStream(c *gin.Context, a *app.App, bus *logbus.Bus, rt *router.Rou
 
 	finalizeLog(a, bus, logEntry)
 	if logEntry.Status == "success" {
-		_ = store.ApplyUsage(a.DB, logEntry.UserID, logEntry.KeyOwnerID, logEntry.PromptTokens, logEntry.CompletionTokens)
 	}
 	touchChannelKey(a.DB, logEntry.KeyID)
 }

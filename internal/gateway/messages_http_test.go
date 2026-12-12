@@ -27,7 +27,7 @@ func (e *testEnv) routeUpstream(display, upstream string) int64 {
 		e.t.Fatal(err)
 	}
 	enc, _ := e.a.Secret.Encrypt("sk-upstream")
-	if err := store.AddChannelKeys(e.db, chID, []store.KeyInput{{UserID: e.userID, Encrypted: enc}}); err != nil {
+	if err := store.AddChannelKeys(e.db, chID, []store.KeyInput{{Encrypted: enc}}); err != nil {
 		e.t.Fatal(err)
 	}
 	return chID

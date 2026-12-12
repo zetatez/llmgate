@@ -11,7 +11,7 @@ const menus = [
   { path: '/dashboard', label: 'Overview', icon: 'Odometer' },
   { path: '/channels', label: 'Channels', icon: 'Connection' },
   { path: '/model-routes', label: 'Routes', icon: 'Share' },
-  { path: '/users', label: 'Users', icon: 'User' },
+  { path: '/tokens', label: 'API KEY', icon: 'Key' },
   { path: '/logs', label: 'Logs', icon: 'Document' },
   { path: '/settings', label: 'Settings', icon: 'Setting' },
 ]
@@ -29,7 +29,7 @@ async function logout() {
     <header class="topbar">
       <div class="logo">
         <span class="logo-mark">LG</span>
-        <span class="logo-text">LLMGate</span>
+        <span class="logo-text">LLMGATE</span>
       </div>
       <el-menu :default-active="active" mode="horizontal" router class="topmenu" :ellipsis="false">
         <el-menu-item v-for="m in menus" :key="m.path" :index="m.path">{{ m.label }}</el-menu-item>

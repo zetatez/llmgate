@@ -23,7 +23,6 @@ import (
 	"llmgate/internal/logbus"
 	"llmgate/internal/models"
 	"llmgate/internal/router"
-	"llmgate/internal/store"
 )
 
 const (
@@ -397,13 +396,10 @@ func handleAudioTranscription(a *app.App, bus *logbus.Bus, pen *router.Penalizer
 			return
 		}
 
-		userAny, _ := c.Get(ctxUserKey)
-		user := userAny.(*models.User)
-		rt := router.New(a, pen).SetUser(user.ID)
+		rt := router.New(a, pen)
 		passHeaders := buildPassHeaders(c.Request.Header)
 
 		logEntry := &models.RequestLog{
-			UserID:       user.ID,
 			DisplayModel: model,
 			CreatedAt:    models.Now(),
 		}
@@ -425,7 +421,6 @@ func handleAudioTranscription(a *app.App, bus *logbus.Bus, pen *router.Penalizer
 		if res != nil {
 			logEntry.ChannelID = res.Channel.ID
 			logEntry.KeyID = res.KeyID
-			logEntry.KeyOwnerID = res.KeyOwnerID
 			logEntry.UpstreamModel = res.Route.UpstreamModel
 			logEntry.Status = successOrError(res.StatusCode)
 			if logEntry.Status != "success" {
@@ -445,7 +440,6 @@ func handleAudioTranscription(a *app.App, bus *logbus.Bus, pen *router.Penalizer
 			}
 			finalizeLog(a, bus, logEntry)
 			if logEntry.Status == "success" {
-				_ = store.ApplyUsage(a.DB, logEntry.UserID, logEntry.KeyOwnerID, logEntry.PromptTokens, logEntry.CompletionTokens)
 			}
 			resCT := res.ContentType
 			if resCT == "" {
@@ -484,13 +478,10 @@ func handleAudioSpeech(a *app.App, bus *logbus.Bus, pen *router.Penalizer) gin.H
 			return
 		}
 
-		userAny, _ := c.Get(ctxUserKey)
-		user := userAny.(*models.User)
-		rt := router.New(a, pen).SetUser(user.ID)
+		rt := router.New(a, pen)
 		passHeaders := buildPassHeaders(c.Request.Header)
 
 		logEntry := &models.RequestLog{
-			UserID:       user.ID,
 			DisplayModel: meta.Model,
 			CreatedAt:    models.Now(),
 		}
@@ -505,7 +496,6 @@ func handleAudioSpeech(a *app.App, bus *logbus.Bus, pen *router.Penalizer) gin.H
 		if res != nil {
 			logEntry.ChannelID = res.Channel.ID
 			logEntry.KeyID = res.KeyID
-			logEntry.KeyOwnerID = res.KeyOwnerID
 			logEntry.UpstreamModel = res.Route.UpstreamModel
 			logEntry.Status = successOrError(res.StatusCode)
 			if logEntry.Status == "success" {
@@ -527,7 +517,6 @@ func handleAudioSpeech(a *app.App, bus *logbus.Bus, pen *router.Penalizer) gin.H
 			}
 			finalizeLog(a, bus, logEntry)
 			if logEntry.Status == "success" {
-				_ = store.ApplyUsage(a.DB, logEntry.UserID, logEntry.KeyOwnerID, logEntry.PromptTokens, logEntry.CompletionTokens)
 			}
 			resCT := res.ContentType
 			if resCT == "" {

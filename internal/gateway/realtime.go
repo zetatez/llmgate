@@ -15,7 +15,6 @@ import (
 	"llmgate/internal/logbus"
 	"llmgate/internal/models"
 	"llmgate/internal/router"
-	"llmgate/internal/store"
 )
 
 // realtimeURL 把渠道 BaseURL 转成 WebSocket 地址，并把 model 换成上游模型名。
@@ -65,9 +64,7 @@ func handleRealtime(a *app.App, bus *logbus.Bus, pen *router.Penalizer) gin.Hand
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "missing model query parameter", "type": "invalid_request_error"}})
 			return
 		}
-		userAny, _ := c.Get(ctxUserKey)
-		user := userAny.(*models.User)
-		rt := router.New(a, pen).SetUser(user.ID)
+		rt := router.New(a, pen)
 		cands, err := rt.Candidates(c.Request.Context(), model)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"message": err.Error(), "type": "internal_error"}})
@@ -102,11 +99,9 @@ func handleRealtime(a *app.App, bus *logbus.Bus, pen *router.Penalizer) gin.Hand
 		dur := time.Since(start)
 		tokens := int64(math.Ceil(dur.Seconds() * audioTokensPerSecond))
 		le := &models.RequestLog{
-			UserID:        user.ID,
 			DisplayModel:  model,
 			ChannelID:     cand.Channel.ID,
 			KeyID:         key.ID,
-			KeyOwnerID:    key.UserID,
 			UpstreamModel: cand.Route.UpstreamModel,
 			PromptTokens:  tokens,
 			TotalTokens:   tokens,
@@ -116,7 +111,6 @@ func handleRealtime(a *app.App, bus *logbus.Bus, pen *router.Penalizer) gin.Hand
 			CreatedAt:     models.Now(),
 		}
 		finalizeLog(a, bus, le)
-		_ = store.ApplyUsage(a.DB, user.ID, key.UserID, tokens, 0)
 	}
 }
 

@@ -20,7 +20,6 @@ import (
 	"llmgate/internal/logbus"
 	"llmgate/internal/models"
 	"llmgate/internal/router"
-	"llmgate/internal/store"
 )
 
 // Register 挂载网关路由，全部请求走用户令牌鉴权。
@@ -45,9 +44,9 @@ func Register(v1 *gin.RouterGroup, a *app.App, bus *logbus.Bus, pen *router.Pena
 	v1.POST("/listen", handleDeepgramListenHTTP(a, bus, pen))
 }
 
-const ctxUserKey = "llmgate.user"
+const ctxTokenKey = "llmgate.token"
 
-// gatewayAuth 校验 Bearer sk-xxx 令牌（users.token_hash）并检查额度与限流。
+// gatewayAuth 校验 Bearer sk-xxx 令牌（gateway_tokens.token_hash）并施加限流。
 func gatewayAuth(a *app.App, rl *RateLimiter) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token := bearerValue(c.GetHeader("Authorization"))
@@ -66,7 +65,7 @@ func gatewayAuth(a *app.App, rl *RateLimiter) gin.HandlerFunc {
 			})
 			return
 		}
-		var user *models.User
+		var gwToken *models.GatewayToken
 		sessionModel := ""
 		if strings.HasPrefix(token, "ek_") {
 			// 会话令牌仅用于 WebSocket 握手，避免被当作长期 API Key 复用。
@@ -75,7 +74,7 @@ func gatewayAuth(a *app.App, rl *RateLimiter) gin.HandlerFunc {
 				return
 			}
 			var ok bool
-			user, sessionModel, ok = resolveEphemeralSession(a.DB, token)
+			gwToken, sessionModel, ok = resolveEphemeralSession(a.DB, token)
 			if !ok {
 				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": gin.H{"message": "invalid or expired session token", "type": "unauthorized"}})
 				return
@@ -83,35 +82,30 @@ func gatewayAuth(a *app.App, rl *RateLimiter) gin.HandlerFunc {
 			c.Set(ctxSessionModelKey, sessionModel)
 		} else {
 			var err error
-			user, err = store.GetUserByTokenHash(a.DB, app.HashToken(token))
+			gwToken, err = a.LookupGatewayToken(app.HashToken(token))
 			if err != nil {
 				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": gin.H{"message": "internal error", "type": "internal_error"}})
 				return
 			}
 		}
-		if user == nil || user.Status != 1 {
+		// 缓存命中时有效期由应用层再校验一次，避免 TTL 窗口内使用已过期令牌。
+		if gwToken == nil || gwToken.Enabled != 1 ||
+			(gwToken.ExpiresAt != 0 && gwToken.ExpiresAt <= models.Now()) {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 				"error": gin.H{"message": "invalid or disabled token", "type": "unauthorized"},
 			})
 			return
 		}
-		// 共享池账本门槛：允许透支到债务下限（负数）
-		if user.CallsEarned-user.CallsSpent+user.BaseCalls <= user.DebtFloorCalls {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
-				"error": gin.H{"message": "call credits exhausted", "type": "calls_exhausted"},
-			})
-			return
-		}
-		// 按用户限流：并发额度覆盖整条请求（含流式），QPS 秒窗口计数
+		// 按令牌限流：并发额度覆盖整条请求（含流式），QPS 秒窗口计数
 		if rl != nil && rl.Enabled() {
-			if !rl.Acquire(user.ID) {
+			if !rl.Acquire(gwToken.ID) {
 				c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
 					"error": gin.H{"message": "too many concurrent requests, please retry later", "type": "rate_limit_exceeded"},
 				})
 				return
 			}
-			defer rl.Release(user.ID)
-			if !rl.AllowQPS(user.ID) {
+			defer rl.Release(gwToken.ID)
+			if !rl.AllowQPS(gwToken.ID) {
 				c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
 					"error": gin.H{"message": "rate limit exceeded, please slow down", "type": "rate_limit_exceeded"},
 				})
@@ -119,9 +113,9 @@ func gatewayAuth(a *app.App, rl *RateLimiter) gin.HandlerFunc {
 			}
 		}
 		if !strings.HasPrefix(token, "ek_") {
-			touchUserToken(a.DB, user.ID)
+			touchGatewayToken(a.DB, gwToken.ID)
 		}
-		c.Set(ctxUserKey, user)
+		c.Set(ctxTokenKey, gwToken)
 		c.Next()
 	}
 }
@@ -233,12 +227,11 @@ func handleForward(a *app.App, bus *logbus.Bus, pen *router.Penalizer, upstreamP
 			return
 		}
 
-		userAny, _ := c.Get(ctxUserKey)
-		user := userAny.(*models.User)
-		rt := router.New(a, pen).SetUser(user.ID)
+		tokenAny, _ := c.Get(ctxTokenKey)
+		token := tokenAny.(*models.GatewayToken)
+		rt := router.New(a, pen)
 
 		logEntry := &models.RequestLog{
-			UserID:       user.ID,
 			DisplayModel: meta.Model,
 			Stream:       boolToInt(meta.Stream),
 			CreatedAt:    models.Now(),
@@ -250,7 +243,7 @@ func handleForward(a *app.App, bus *logbus.Bus, pen *router.Penalizer, upstreamP
 		// opencode.ai 要求请求带稳定的 x-opencode-session（用于会话路由/缓存）；
 		// 客户端没带时按「用户+模型」派生稳定值自动附带（渠道配置的额外头可覆盖）
 		if _, ok := passHeaders["x-opencode-session"]; !ok {
-			passHeaders["x-opencode-session"] = fmt.Sprintf("llmgate-%d-%s", user.ID, meta.Model)
+			passHeaders["x-opencode-session"] = fmt.Sprintf("llmgate-%d-%s", token.ID, meta.Model)
 		}
 
 		if meta.Stream {
@@ -286,7 +279,6 @@ func handlePlainRoute(c *gin.Context, a *app.App, bus *logbus.Bus, rt *router.Ro
 	if res != nil {
 		logEntry.ChannelID = res.Channel.ID
 		logEntry.KeyID = res.KeyID
-		logEntry.KeyOwnerID = res.KeyOwnerID
 		logEntry.UpstreamModel = res.Route.UpstreamModel
 		logEntry.Status = successOrError(res.StatusCode)
 		if logEntry.Status == "error" {
@@ -295,7 +287,6 @@ func handlePlainRoute(c *gin.Context, a *app.App, bus *logbus.Bus, rt *router.Ro
 		parseUsage(res.Body, logEntry)
 		finalizeLog(a, bus, logEntry)
 		if logEntry.Status == "success" {
-			_ = store.ApplyUsage(a.DB, logEntry.UserID, logEntry.KeyOwnerID, logEntry.PromptTokens, logEntry.CompletionTokens)
 		}
 		touchChannelKey(a.DB, res.KeyID)
 		c.Data(res.StatusCode, contentType(res), res.Body)
@@ -342,7 +333,6 @@ func handleStreamRoute(c *gin.Context, a *app.App, bus *logbus.Bus, rt *router.R
 	if sr != nil {
 		logEntry.ChannelID = sr.Channel.ID
 		logEntry.KeyID = sr.KeyID
-		logEntry.KeyOwnerID = sr.KeyOwnerID
 		logEntry.UpstreamModel = sr.Route.UpstreamModel
 	}
 	if sr.Passthrough != nil {
@@ -353,7 +343,6 @@ func handleStreamRoute(c *gin.Context, a *app.App, bus *logbus.Bus, rt *router.R
 		}
 		finalizeLog(a, bus, logEntry)
 		if logEntry.Status == "success" {
-			_ = store.ApplyUsage(a.DB, logEntry.UserID, logEntry.KeyOwnerID, logEntry.PromptTokens, logEntry.CompletionTokens)
 		}
 		ct := sr.ContentType
 		if ct == "" {
@@ -425,14 +414,11 @@ func handleStreamRoute(c *gin.Context, a *app.App, bus *logbus.Bus, rt *router.R
 		}
 	}
 	if clientGone {
-		log.Printf("gateway: sse client disconnected early for user %d (%s)", logEntry.UserID, logEntry.DisplayModel)
+		log.Printf("gateway: sse client disconnected early (%s)", logEntry.DisplayModel)
 	}
 	_ = sr.Stream.Close()
 	parseUsageFromSSE(usageBuf.Bytes(), logEntry)
 	finalizeLog(a, bus, logEntry)
-	if logEntry.Status == "success" {
-		_ = store.ApplyUsage(a.DB, logEntry.UserID, logEntry.KeyOwnerID, logEntry.PromptTokens, logEntry.CompletionTokens)
-	}
 	touchChannelKey(a.DB, logEntry.KeyID)
 }
 

@@ -1,8 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import * as echarts from 'echarts'
-import { logsApi, portalApi, settingsApi } from '../api'
+// 按需引入 ECharts：只打包用到的柱/折线图与组件，显著缩小 Dashboard 包体。
+import * as echarts from 'echarts/core'
+import { BarChart, LineChart } from 'echarts/charts'
+import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
+
+echarts.use([BarChart, LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
+import { logsApi, settingsApi } from '../api'
 import type { DashboardPayload } from '../api'
 import { ElMessage } from 'element-plus'
 import { Connection, ChatDotRound, WarningFilled, CopyDocument, Refresh } from '@element-plus/icons-vue'
@@ -15,10 +21,7 @@ import type { DailyTokenPoint } from '../utils/chart'
 const router = useRouter()
 const payload = ref<DashboardPayload | null>(null)
 const loading = ref(false)
-// 与 admin 共用同一套仪表盘布局，仅数据范围不同
-const props = defineProps<{ scope?: 'admin' | 'user' }>()
-const isUser = computed(() => props.scope === 'user')
-const logsPath = computed(() => (isUser.value ? '/user/logs' : '/logs'))
+const logsPath = '/logs'
 const chartEl = ref<HTMLDivElement>()
 let chart: echarts.ECharts | null = null
 const shareEl = ref<HTMLDivElement>()
@@ -41,7 +44,7 @@ function humanNum(n: number | null | undefined): string {
 async function load() {
   loading.value = true
   try {
-    payload.value = isUser.value ? await portalApi.dashboard(days.value) : await logsApi.dashboard(days.value)
+    payload.value = await logsApi.dashboard(days.value)
   } catch (e: any) {
     ElMessage.error('Failed to load overview: ' + (e?.message || e))
   } finally {
@@ -57,12 +60,8 @@ async function load() {
 async function loadGatewayBase() {
   try {
     let p = '/'
-    if (isUser.value) {
-      p = (await portalApi.me()).gateway_prefix || '/'
-    } else {
-      const items = await settingsApi.get()
-      p = items.find((i) => i.key === 'gateway_prefix')?.val || '/'
-    }
+    const items = await settingsApi.get()
+    p = items.find((i) => i.key === 'gateway_prefix')?.val || '/'
     const prefix = p === '/' ? '' : p.replace(/\/$/, '')
     gatewayBase.value = `${window.location.origin}${prefix}/v1`
   } catch { /* keep fallback */ }
@@ -363,7 +362,7 @@ onBeforeUnmount(() => {
               <span>Hourly tokens (last 24h)</span>
             </div>
           </template>
-          <div ref="hourEl" style="height: 208px"></div>
+          <div ref="hourEl" style="height: 160px"></div>
         </el-card>
       </el-col>
       <el-col :xs="24" :lg="14">
@@ -375,7 +374,7 @@ onBeforeUnmount(() => {
             </div>
           </template>
           <template v-if="!weekEmpty">
-            <div ref="chartEl" style="height: 208px"></div>
+            <div ref="chartEl" style="height: 160px"></div>
           </template>
           <el-empty v-else description="No usage in the selected period" :image-size="60" />
         </el-card>
@@ -449,7 +448,7 @@ onBeforeUnmount(() => {
             </div>
           </template>
           <template v-if="sharePoints.length">
-            <div ref="shareEl" style="height: 300px"></div>
+            <div ref="shareEl" style="height: 220px"></div>
           </template>
           <el-empty v-else description="No usage yet" :image-size="60" />
         </el-card>
@@ -469,7 +468,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </template>
-          <el-table :data="payload?.failures ?? []" size="small" max-height="248">
+          <el-table :data="payload?.failures ?? []" size="small" max-height="200">
             <el-table-column label="Time" width="96">
               <template #default="{ row }">{{ fmtShort(row.created_at) }}</template>
             </el-table-column>
@@ -584,9 +583,9 @@ onBeforeUnmount(() => {
   gap: 10px;
   padding: 5px 0;
 }
-/* 8 行 × 40.5px：<=8 个模型时自然高度、无滚动；更多时卡片保持同高并内部滚动 */
+/* 固定最大高度，超出时卡片内部滚动 */
 .rank-scroll {
-  max-height: 324px;
+  max-height: 260px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }

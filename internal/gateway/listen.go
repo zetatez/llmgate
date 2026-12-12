@@ -15,7 +15,6 @@ import (
 	"llmgate/internal/logbus"
 	"llmgate/internal/models"
 	"llmgate/internal/router"
-	"llmgate/internal/store"
 )
 
 // handleDeepgramListenHTTP 代理 Deepgram 预录音频：POST /v1/listen。
@@ -39,9 +38,7 @@ func handleDeepgramListenHTTP(a *app.App, bus *logbus.Bus, pen *router.Penalizer
 			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": gin.H{"message": "request body too large", "type": "invalid_request_error"}})
 			return
 		}
-		userAny, _ := c.Get(ctxUserKey)
-		user := userAny.(*models.User)
-		rt := router.New(a, pen).SetUser(user.ID)
+		rt := router.New(a, pen)
 		all, err := rt.Candidates(c.Request.Context(), model)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"message": err.Error(), "type": "internal_error"}})
@@ -62,7 +59,7 @@ func handleDeepgramListenHTTP(a *app.App, bus *logbus.Bus, pen *router.Penalizer
 		if ct == "" {
 			ct = "application/octet-stream"
 		}
-		logEntry := &models.RequestLog{UserID: user.ID, DisplayModel: model, CreatedAt: models.Now()}
+		logEntry := &models.RequestLog{DisplayModel: model, CreatedAt: models.Now()}
 		start := time.Now()
 		res, ferr := rt.ForwardRawCandidates(c.Request.Context(), cands, body, model, "/v1/listen", http.MethodPost, ct, buildPassHeaders(c.Request.Header), false,
 			func(upstreamModel string) ([]byte, string, string, error) {
@@ -75,7 +72,6 @@ func handleDeepgramListenHTTP(a *app.App, bus *logbus.Bus, pen *router.Penalizer
 		if res != nil {
 			logEntry.ChannelID = res.Channel.ID
 			logEntry.KeyID = res.KeyID
-			logEntry.KeyOwnerID = res.KeyOwnerID
 			logEntry.UpstreamModel = res.Route.UpstreamModel
 			logEntry.Status = successOrError(res.StatusCode)
 			if logEntry.Status == "success" {
@@ -101,7 +97,6 @@ func handleDeepgramListenHTTP(a *app.App, bus *logbus.Bus, pen *router.Penalizer
 			}
 			finalizeLog(a, bus, logEntry)
 			if logEntry.Status == "success" {
-				_ = store.ApplyUsage(a.DB, user.ID, logEntry.KeyOwnerID, logEntry.PromptTokens, logEntry.CompletionTokens)
 			}
 			resCT := res.ContentType
 			if resCT == "" {
@@ -139,9 +134,7 @@ func handleDeepgramListen(a *app.App, bus *logbus.Bus, pen *router.Penalizer) gi
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "missing model query parameter", "type": "invalid_request_error"}})
 			return
 		}
-		userAny, _ := c.Get(ctxUserKey)
-		user := userAny.(*models.User)
-		rt := router.New(a, pen).SetUser(user.ID)
+		rt := router.New(a, pen)
 		all, err := rt.Candidates(c.Request.Context(), model)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"message": err.Error(), "type": "internal_error"}})
@@ -186,11 +179,9 @@ func handleDeepgramListen(a *app.App, bus *logbus.Bus, pen *router.Penalizer) gi
 		dur := time.Since(start)
 		tokens := int64(math.Ceil(dur.Seconds() * audioTokensPerSecond))
 		le := &models.RequestLog{
-			UserID:        user.ID,
 			DisplayModel:  model,
 			ChannelID:     cand.Channel.ID,
 			KeyID:         key.ID,
-			KeyOwnerID:    key.UserID,
 			UpstreamModel: cand.Route.UpstreamModel,
 			PromptTokens:  tokens,
 			TotalTokens:   tokens,
@@ -200,6 +191,5 @@ func handleDeepgramListen(a *app.App, bus *logbus.Bus, pen *router.Penalizer) gi
 			CreatedAt:     models.Now(),
 		}
 		finalizeLog(a, bus, le)
-		_ = store.ApplyUsage(a.DB, user.ID, key.UserID, tokens, 0)
 	}
 }

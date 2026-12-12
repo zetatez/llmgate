@@ -12,6 +12,7 @@ import (
 	"log"
 	"math/rand"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -121,16 +122,10 @@ func pauseBeforeRetry(ctx context.Context, d time.Duration) bool {
 
 // Router 持有路由所需依赖。
 type Router struct {
+	a      *app.App
 	db     *sql.DB
 	secret *secret.Manager
 	pen    *Penalizer
-	userID int64 // 请求方用户；0 = 管理员/全局（仅使用 user_id=0 的 Key）
-}
-
-// SetUser 指定本次路由的请求方用户（按归属过滤可用 Key）。返回自身便于链式调用。
-func (r *Router) SetUser(userID int64) *Router {
-	r.userID = userID
-	return r
 }
 
 // penaltyState 单个渠道的熔断信息。
@@ -602,7 +597,6 @@ type Result struct {
 	Channel     models.Channel
 	Route       models.ModelRoute
 	KeyID       int64
-	KeyOwnerID  int64
 	Retries     int
 }
 
@@ -611,7 +605,7 @@ func New(a *app.App, pen *Penalizer) *Router {
 	if pen == nil {
 		pen = NewPenalizer()
 	}
-	return &Router{db: a.DB, secret: a.Secret, pen: pen}
+	return &Router{a: a, db: a.DB, secret: a.Secret, pen: pen}
 }
 
 // recordChannelFail 记录一次渠道失败：达连续失败阈值才真正冷却（内存 + DB 持久化）。
@@ -643,6 +637,11 @@ func (r *Router) recoverChannel(ch *models.Channel) {
 // 注意：不在此处排除冷却渠道——冷却/拒权由 pickByPriority 在"最后手段"阶段决定，
 // 以免模型的所有候选渠道都在冷却时误报"无可用渠道"。
 func (r *Router) Candidates(ctx context.Context, displayModel string) ([]Candidate, error) {
+	if v, ok := r.cacheGet(app.CacheKeyCandidatePrefix + displayModel); ok {
+		if out, ok := v.([]Candidate); ok {
+			return out, nil
+		}
+	}
 	rows, err := r.db.Query(`
 		SELECT mr.id, mr.display_name, mr.channel_id, mr.upstream_model, mr.priority, mr.weight, mr.enabled,
 			ch.id, ch.name, ch.base_url, ch.adapter, ch.priority, ch.weight, ch.timeout_ms, ch.enabled, ch.health_state, ch.extra_headers
@@ -668,7 +667,12 @@ func (r *Router) Candidates(ctx context.Context, displayModel string) ([]Candida
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// 短 TTL 缓存：管理端配置改动会主动失效，TTL 只作为兜底（例如后台自动同步路由）。
+	r.cacheSet(app.CacheKeyCandidatePrefix+displayModel, out, routeCacheTTL)
+	return out, nil
 }
 
 // candidateLess 有效优先层级比较 = (路由优先级, 渠道优先级)，越小越先消费。
@@ -718,17 +722,46 @@ func (r *Router) pickBest(cands []Candidate, excludedCh map[int64]bool, displayM
 	})
 }
 
+// routeCacheTTL 模型候选/渠道 Key 缓存的兜底过期时间。
+// 管理端配置改动会主动失效，这里只兜住后台自动同步（puller）带来的变化。
+const routeCacheTTL = 3 * time.Second
+
+// cacheGet/cacheSet 对未注入 App 的 Router（仅供底层单测直接构造）安全降级。
+func (r *Router) cacheGet(key string) (any, bool) {
+	if r.a == nil {
+		return nil, false
+	}
+	return r.a.CacheGet(key)
+}
+
+func (r *Router) cacheSet(key string, value any, ttl time.Duration) {
+	if r.a != nil {
+		r.a.CacheSet(key, value, ttl)
+	}
+}
+
 // pickKey 从渠道启用 Key 中加权随机选一个并解密。
 // 采用分层回退，避免冷却把渠道硬性打成不可用：
 //  1. 优先健康 Key（无冷却、无模型拒权）；
 //  2. 若全在冷却/拒权中，回退到仍在本次请求失败集合之外的 Key（可用性优先）。
 //
 // 冷却只是"优先级提示"，不是硬门禁；本次请求已失败的 Key 仍会被排除。
-// 共享池：所有用户的 Key 都参与路由；选中 Key 的归属用户作为"贡献者"由调用方记账。
 func (r *Router) pickKey(channelID int64, displayModel string, failedKeys map[int64]bool) (*models.ChannelKey, string, error) {
-	keys, err := store.ListChannelKeys(r.db, channelID)
-	if err != nil {
-		return nil, "", err
+	keysKey := app.CacheKeyChannelKeysPrefix + strconv.FormatInt(channelID, 10)
+	var keys []*models.ChannelKey
+	hit := false
+	if v, ok := r.cacheGet(keysKey); ok {
+		if cached, ok := v.([]*models.ChannelKey); ok {
+			keys, hit = cached, true
+		}
+	}
+	if !hit {
+		var err error
+		keys, err = store.ListChannelKeys(r.db, channelID)
+		if err != nil {
+			return nil, "", err
+		}
+		r.cacheSet(keysKey, keys, routeCacheTTL)
 	}
 	var healthy, cooling []*models.ChannelKey
 	for _, k := range keys {
@@ -830,7 +863,6 @@ func (r *Router) ForwardChat(ctx context.Context, requestBody []byte, displayMod
 	var protoChannel models.Channel
 	var protoRoute models.ModelRoute
 	var protoKeyID int64
-	var protoKeyOwnerID int64
 	protoProvided := false
 	// 确定性模型级错误（不在套餐/需走 messages/不支持该端点）：记录首条真实原因供最终透传。
 	var detBody []byte
@@ -839,7 +871,6 @@ func (r *Router) ForwardChat(ctx context.Context, requestBody []byte, displayMod
 	var detRoute models.ModelRoute
 	var detCode int
 	var detKeyID int64
-	var detKeyOwnerID int64
 	detProvided := false
 	networkAttempts := 0
 	maxNetworkAttempts := attemptBudget(cands)
@@ -954,7 +985,6 @@ func (r *Router) ForwardChat(ctx context.Context, requestBody []byte, displayMod
 				detChannel = cand.Channel
 				detRoute = cand.Route
 				detKeyID = key.ID
-				detKeyOwnerID = key.UserID
 			}
 			continue
 		case code == http.StatusTooManyRequests || code == http.StatusPaymentRequired || code == http.StatusForbidden:
@@ -1013,7 +1043,6 @@ func (r *Router) ForwardChat(ctx context.Context, requestBody []byte, displayMod
 			protoChannel = cand.Channel
 			protoRoute = cand.Route
 			protoKeyID = key.ID
-			protoKeyOwnerID = key.UserID
 			protoProvided = true
 			continue
 		case code == http.StatusBadRequest || code == http.StatusNotFound:
@@ -1033,26 +1062,26 @@ func (r *Router) ForwardChat(ctx context.Context, requestBody []byte, displayMod
 			r.pen.MarkKeySuccess(key.ID) // Key 至少鉴权/连接正常，解除冷却
 			r.pen.ClearModelDenied(cand.Channel.ID, displayModel)
 			r.pen.ClearModelDeniedKey(key.ID, displayModel)
-			return &Result{StatusCode: code, Body: body, ContentType: resp.Headers["Content-Type"], Channel: cand.Channel, Route: cand.Route, KeyID: key.ID, KeyOwnerID: key.UserID, Retries: networkAttempts}, nil
+			return &Result{StatusCode: code, Body: body, ContentType: resp.Headers["Content-Type"], Channel: cand.Channel, Route: cand.Route, KeyID: key.ID, Retries: networkAttempts}, nil
 		default:
 			// 成功（2xx）或上游 3xx：清除该渠道熔断、Key 冷却并恢复，透传真实状态码
 			r.recoverChannel(&cand.Channel)
 			r.pen.MarkKeySuccess(key.ID) // 探测成功：立即让坏 Key 恢复可用
 			r.pen.ClearModelDenied(cand.Channel.ID, displayModel)
 			r.pen.ClearModelDeniedKey(key.ID, displayModel)
-			return &Result{StatusCode: resp.StatusCode, Body: body, ContentType: resp.Headers["Content-Type"], Channel: cand.Channel, Route: cand.Route, KeyID: key.ID, KeyOwnerID: key.UserID, Retries: networkAttempts}, nil
+			return &Result{StatusCode: resp.StatusCode, Body: body, ContentType: resp.Headers["Content-Type"], Channel: cand.Channel, Route: cand.Route, KeyID: key.ID, Retries: networkAttempts}, nil
 		}
 	}
 
 	if protoProvided {
 		// 确定性协议错误：把上游 400 原样透传，客户端看到明确原因即停止无谓重试。
 		return &Result{StatusCode: http.StatusBadRequest, Body: protoBody, ContentType: protoCtype,
-			Channel: protoChannel, Route: protoRoute, KeyID: protoKeyID, KeyOwnerID: protoKeyOwnerID, Retries: networkAttempts}, nil
+			Channel: protoChannel, Route: protoRoute, KeyID: protoKeyID, Retries: networkAttempts}, nil
 	}
 	if detProvided {
 		// 所有候选都因确定性模型级错误（不在套餐等）失败：透传首条真实原因。
 		return &Result{StatusCode: detCode, Body: detBody, ContentType: detCtype,
-			Channel: detChannel, Route: detRoute, KeyID: detKeyID, KeyOwnerID: detKeyOwnerID, Retries: networkAttempts}, nil
+			Channel: detChannel, Route: detRoute, KeyID: detKeyID, Retries: networkAttempts}, nil
 	}
 	if networkAttempts > 0 {
 		if lastNetworkErr {
@@ -1081,7 +1110,6 @@ type StreamResult struct {
 	Channel     models.Channel
 	Route       models.ModelRoute
 	KeyID       int64
-	KeyOwnerID  int64
 	Retries     int
 }
 
@@ -1103,7 +1131,6 @@ func (r *Router) ForwardChatStream(ctx context.Context, requestBody []byte, disp
 	var protoChannel models.Channel
 	var protoRoute models.ModelRoute
 	var protoKeyID int64
-	var protoKeyOwnerID int64
 	protoProvided := false
 	// 确定性模型级错误（不在套餐/需走 messages/不支持该端点）：记录首条真实原因供最终透传。
 	var detBody []byte
@@ -1112,7 +1139,6 @@ func (r *Router) ForwardChatStream(ctx context.Context, requestBody []byte, disp
 	var detRoute models.ModelRoute
 	var detCode int
 	var detKeyID int64
-	var detKeyOwnerID int64
 	detProvided := false
 	networkAttempts := 0
 	maxNetworkAttempts := attemptBudget(cands)
@@ -1195,7 +1221,6 @@ func (r *Router) ForwardChatStream(ctx context.Context, requestBody []byte, disp
 					detChannel = cand.Channel
 					detRoute = cand.Route
 					detKeyID = key.ID
-					detKeyOwnerID = key.UserID
 				}
 			case code == http.StatusBadRequest && bytes.Contains(se.Body, []byte(protoUnsupportedMarker)):
 				// 模型不支持当前调用协议：确定性模型级错误。标记拒权快速跳过、不误伤渠道，记录体供透传。
@@ -1209,7 +1234,6 @@ func (r *Router) ForwardChatStream(ctx context.Context, requestBody []byte, disp
 				protoChannel = cand.Channel
 				protoRoute = cand.Route
 				protoKeyID = key.ID
-				protoKeyOwnerID = key.UserID
 				protoProvided = true
 				continue
 			case code == http.StatusTooManyRequests || code == http.StatusPaymentRequired || code == http.StatusForbidden:
@@ -1250,7 +1274,7 @@ func (r *Router) ForwardChatStream(ctx context.Context, requestBody []byte, disp
 				r.pen.ClearModelDenied(cand.Channel.ID, displayModel)
 				r.pen.ClearModelDeniedKey(key.ID, displayModel)
 				return &StreamResult{StatusCode: code, ContentType: se.HeaderMap["Content-Type"], Passthrough: se.Body,
-					Channel: cand.Channel, Route: cand.Route, KeyID: key.ID, KeyOwnerID: key.UserID, Retries: networkAttempts}, nil
+					Channel: cand.Channel, Route: cand.Route, KeyID: key.ID, Retries: networkAttempts}, nil
 			}
 			if networkAttempts >= maxNetworkAttempts {
 				return nil, lastErr
@@ -1305,18 +1329,18 @@ func (r *Router) ForwardChatStream(ctx context.Context, requestBody []byte, disp
 		r.pen.ClearModelDenied(cand.Channel.ID, displayModel)
 		r.pen.ClearModelDeniedKey(key.ID, displayModel)
 		return &StreamResult{StatusCode: http.StatusOK, Stream: rc, Buffered: firstBuf,
-			Channel: cand.Channel, Route: cand.Route, KeyID: key.ID, KeyOwnerID: key.UserID, Retries: networkAttempts}, nil
+			Channel: cand.Channel, Route: cand.Route, KeyID: key.ID, Retries: networkAttempts}, nil
 	}
 
 	if protoProvided {
 		// 确定性协议错误：把上游 400 原样透传，客户端看到明确原因即停止无谓重试。
 		return &StreamResult{StatusCode: http.StatusBadRequest, ContentType: protoCtype, Passthrough: protoBody,
-			Channel: protoChannel, Route: protoRoute, KeyID: protoKeyID, KeyOwnerID: protoKeyOwnerID, Retries: networkAttempts}, nil
+			Channel: protoChannel, Route: protoRoute, KeyID: protoKeyID, Retries: networkAttempts}, nil
 	}
 	if detProvided {
 		// 所有候选都因确定性模型级错误（不在套餐等）失败：透传首条真实原因。
 		return &StreamResult{StatusCode: detCode, ContentType: detCtype, Passthrough: detBody,
-			Channel: detChannel, Route: detRoute, KeyID: detKeyID, KeyOwnerID: detKeyOwnerID, Retries: networkAttempts}, nil
+			Channel: detChannel, Route: detRoute, KeyID: detKeyID, Retries: networkAttempts}, nil
 	}
 	if networkAttempts > 0 {
 		if lastNetworkErr {

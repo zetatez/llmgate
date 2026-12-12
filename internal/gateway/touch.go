@@ -38,16 +38,16 @@ func shouldTouch(kind string, id int64) bool {
 	return true
 }
 
-// touchChannelKey 节流地更新渠道 Key 最近使用时间。
+// touchChannelKey 节流地更新渠道 Key 最近使用时间（异步写，不阻塞请求）。
 func touchChannelKey(db *sql.DB, id int64) {
 	if shouldTouch("ck", id) {
-		_ = store.TouchChannelKey(db, id)
+		go func() { _ = store.TouchChannelKey(db, id) }()
 	}
 }
 
-// touchUserToken 节流地更新消费令牌最近使用时间。
-func touchUserToken(db *sql.DB, id int64) {
-	if shouldTouch("ut", id) {
-		_ = store.TouchUserToken(db, id)
+// touchGatewayToken 节流地更新网关令牌最近使用时间（异步写，不阻塞请求）。
+func touchGatewayToken(db *sql.DB, id int64) {
+	if shouldTouch("gt", id) {
+		go func() { _ = store.TouchGatewayToken(db, id) }()
 	}
 }

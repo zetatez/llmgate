@@ -106,24 +106,6 @@ func TestAdminLoginRateLimited(t *testing.T) {
 	}
 }
 
-func TestUserLoginRateLimitedPerUsername(t *testing.T) {
-	a := newApp(t)
-	r := newPortalRouter(a)
-	const ip = "198.51.100.21:3333"
-
-	for i := 0; i < loginFailThreshold; i++ {
-		if w := doRemote(r, http.MethodPost, "/api/user/login", `{"username":"target","password":"x"}`, "", ip); w.Code != http.StatusUnauthorized {
-			t.Fatalf("attempt %d = %d, want 401", i, w.Code)
-		}
-	}
-	if w := doRemote(r, http.MethodPost, "/api/user/login", `{"username":"target","password":"secret1"}`, "", ip); w.Code != http.StatusTooManyRequests {
-		t.Fatalf("locked user login = %d, want 429", w.Code)
-	}
-	// 同 IP 的不同用户名不被连带锁定（按 IP+用户名 计数）
-	if w := doRemote(r, http.MethodPost, "/api/user/login", `{"username":"other","password":"x"}`, "", ip); w.Code != http.StatusUnauthorized {
-		t.Fatalf("other username same ip = %d, want 401 (not 429)", w.Code)
-	}
-}
 
 func TestSecureCookieBehindProxy(t *testing.T) {
 	a := newApp(t)

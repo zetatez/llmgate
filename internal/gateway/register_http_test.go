@@ -33,15 +33,6 @@ func TestGatewayAuthInvalidToken(t *testing.T) {
 	}
 }
 
-func TestGatewayAuthCallsExhausted(t *testing.T) {
-	e := newTestEnv(t, "")
-	e.setCallsSpent(2000)
-	rec := e.doAuth(http.MethodGet, "/v1/models", "")
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("want 403, got %d", rec.Code)
-	}
-}
-
 func TestListModels(t *testing.T) {
 	// 需要一个启用渠道+路由才能看到模型；用可访问的 stub 即可（不真正转发）。
 	srv := chatStub(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -274,14 +265,14 @@ func TestPureBoolToInt(t *testing.T) {
 	}
 }
 
-// TestListModelsSharedPool 没有本人 Key 时，也应通过共享池看到可用模型。
+// TestListModelsSharedPool 删除全部 Key 后插入全局 Key，仍应看到可用模型。
 func TestListModelsSharedPool(t *testing.T) {
 	srv := chatStub(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{}`))
 	}))
 	defer srv.Close()
 	e := newTestEnv(t, srv.URL)
-	// 删除本人 Key，仅保留管理员/其他用户的共享 Key
+	// 删除已有 Key，仅保留全局 Key
 	if _, err := e.db.Exec(`DELETE FROM channel_keys`); err != nil {
 		t.Fatal(err)
 	}
@@ -289,8 +280,8 @@ func TestListModelsSharedPool(t *testing.T) {
 	if err := e.db.QueryRow(`SELECT id FROM channels LIMIT 1`).Scan(&chID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.db.Exec(`INSERT INTO channel_keys (channel_id,user_id,name,source,remark,api_key_enc,enabled,weight,last_used_at,created_at)
-		VALUES (?, 0, '', '', '', 'shared-enc', 1, 1, 0, 0)`, chID); err != nil {
+	if _, err := e.db.Exec(`INSERT INTO channel_keys (channel_id,name,source,remark,api_key_enc,enabled,weight,last_used_at,created_at)
+		VALUES (?, '', '', '', 'shared-enc', 1, 1, 0, 0)`, chID); err != nil {
 		t.Fatal(err)
 	}
 	rec := e.doAuth(http.MethodGet, "/v1/models", "")

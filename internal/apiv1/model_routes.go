@@ -105,6 +105,7 @@ func createModelRoute(a *app.App) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+		a.InvalidateRouteCache()
 		c.JSON(http.StatusOK, gin.H{"data": gin.H{"id": id}})
 	}
 }
@@ -158,6 +159,7 @@ func updateModelRoute(a *app.App) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+		a.InvalidateRouteCache()
 		// 回显时补渠道启用状态（用于计算 effective_enabled）
 		chEnabled := 0
 		if ch, err := store.GetChannel(a.DB, cur.ChannelID); err == nil && ch != nil {
@@ -181,6 +183,7 @@ func deleteModelRoute(a *app.App) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+		a.InvalidateRouteCache()
 		c.JSON(http.StatusOK, gin.H{"data": "deleted"})
 	}
 }

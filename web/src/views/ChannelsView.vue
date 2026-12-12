@@ -1,43 +1,25 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { channelsApi, portalApi, syncApi, usersApi } from '../api'
-import type { Channel, ChannelKeyItem, KeyEntry, User, UserChannel, UserKey } from '../api'
+import { channelsApi, syncApi } from '../api'
+import type { Channel, ChannelKeyItem, KeyEntry } from '../api'
 import { fmtDateTime } from '../utils/format'
 import { useCopy } from '../utils/copy'
 import RequestLogsPanel from '../components/RequestLogsPanel.vue'
-
-// 与 admin 共用同一套页面；scope=user 时使用用户端 API，数据与权限按本人收窄
-const props = defineProps<{ scope?: 'admin' | 'user' }>()
-const isUser = computed(() => props.scope === 'user')
-const myID = ref(0)
-const ownerLabels = ref<Record<number, string>>({})
 
 // ---------- Channel list ----------
 const list = ref<Channel[]>([])
 const loading = ref(false)
 const selected = ref<Channel | null>(null)
-const users = ref<User[]>([])
 // 渠道表实例：程序化选中首行时用 setCurrentRow 同步高亮
 const channelTable = ref<{ setCurrentRow: (row: Channel) => void } | null>(null)
 
 const channelDialog = reactive({ visible: false, editing: false, id: 0, name: '', base_url: '', adapter: 'openai', priority: 0, weight: 1, timeout_ms: 60000, enabled: 1, keys: '', headers: '', note: '', mode: 'create' as 'reuse' | 'create', reuseId: 0 })
 
-function toChannel(c: UserChannel): Channel {
-  ownerLabels.value[c.user_id] = c.user_id === 0 ? 'Admin' : (c.owner_name || 'User')
-  return {
-    id: c.id, user_id: c.user_id, name: c.name, base_url: c.base_url, adapter: c.adapter,
-    priority: c.priority, weight: c.weight, timeout_ms: c.timeout_ms || 60000, enabled: c.enabled,
-    health_state: c.health_state, extra_headers: c.extra_headers || '{}', note: c.note, created_at: 0, updated_at: 0,
-  }
-}
-
 async function load() {
   loading.value = true
   try {
-    list.value = isUser.value
-      ? (await portalApi.channels()).map(toChannel)
-      : await channelsApi.list()
+    list.value = await channelsApi.list()
     if (selected.value) {
       const fresh = list.value.find((c) => c.id === selected.value!.id)
       selected.value = fresh ?? null
@@ -55,19 +37,7 @@ function openCreate() {
   Object.assign(channelDialog, {
     visible: true, editing: false, id: 0, name: '', base_url: '', adapter: 'openai', priority: 0, weight: 1,
     timeout_ms: 60000, enabled: 1, keys: '', headers: '', note: '',
-    // 普通用户默认引导复用已有渠道：先选渠道加 Key，避免重复建渠道
-    mode: isUser.value ? 'reuse' : 'create',
-    reuseId: isUser.value ? (list.value[0]?.id ?? 0) : 0,
   })
-}
-
-// 复用已有渠道：选中渠道并直接打开 Add Key
-function continueReuse() {
-  const ch = list.value.find((c) => c.id === channelDialog.reuseId)
-  if (!ch) { ElMessage.warning('Select an existing channel'); return }
-  channelDialog.visible = false
-  selectChannel(ch)
-  openAdd('single')
 }
 
 function openEdit(ch: Channel) {
@@ -114,17 +84,7 @@ async function submitChannel() {
   const extraKeys = parseKeyLines(channelDialog.keys)
   if (extraKeys.length) d.keys = extraKeys
   try {
-    if (isUser.value) {
-      // 用户端只允许维护本人渠道；payload 与管理员端保持一致
-      const payload: any = {
-        name: d.name, base_url: d.base_url, adapter: d.adapter, priority: d.priority,
-        weight: d.weight, timeout_ms: d.timeout_ms, enabled: d.enabled, note: d.note,
-        extra_headers: d.extra_headers,
-      }
-      if (d.keys) payload.keys = d.keys
-      if (channelDialog.editing) await portalApi.updateChannel(channelDialog.id, payload)
-      else await portalApi.createChannel(payload)
-    } else if (channelDialog.editing) await channelsApi.update(channelDialog.id, d)
+    if (channelDialog.editing) await channelsApi.update(channelDialog.id, d)
     else await channelsApi.create(d)
     ElMessage.success('Saved')
     channelDialog.visible = false
@@ -135,8 +95,7 @@ async function submitChannel() {
 async function removeChannel(ch: Channel) {
   await ElMessageBox.confirm(`Delete channel "${ch.name}"? Its keys and routes will also be deleted.`, 'Delete Channel', { type: 'warning' })
   try {
-    if (isUser.value) await portalApi.removeChannel(ch.id)
-    else await channelsApi.remove(ch.id)
+    await channelsApi.remove(ch.id)
     if (selected.value?.id === ch.id) selected.value = null
     ElMessage.success('Deleted')
     load()
@@ -152,8 +111,7 @@ async function toggleChannel(ch: Channel) {
     } catch { return }
   }
   try {
-    if (isUser.value) await portalApi.updateChannel(ch.id, { enabled: d.enabled } as any)
-    else await channelsApi.update(ch.id, d)
+    await channelsApi.update(ch.id, d)
     ch.enabled = d.enabled
     ElMessage.success(d.enabled ? 'Channel enabled' : 'Channel disabled')
   } catch (e: any) { ElMessage.error('Operation failed: ' + (e?.response?.data?.error || e)) }
@@ -187,7 +145,7 @@ async function syncNow() {
   if (syncing.value) return
   syncing.value = true
   try {
-    const r = isUser.value ? await portalApi.syncModels() : await syncApi.now()
+    const r = await syncApi.now()
     ElMessage.success(`Synced: +${r.created} new, -${r.removed} stale, ${r.skipped} kept${r.errored ? `, ${r.errored} channel(s) failed` : ''} (${r.cost_ms}ms)`)
     if (r.errored > 0) ElMessage.warning(`${r.errored} channel(s) failed to sync — check channel keys/connectivity`)
   } catch (e: any) { ElMessage.error(e?.response?.data?.error || 'Sync failed') } finally { syncing.value = false }
@@ -226,27 +184,12 @@ const keyStats = computed(() => {
   return { total, enabled }
 })
 
-function toKeyItem(k: UserKey): ChannelKeyItem {
-  const channelOn = selected.value?.enabled === 1
-  return {
-    id: k.id, channel_id: k.channel_id, user_id: myID.value, owner_name: 'You',
-    name: k.name, source: k.source, remark: k.remark, masked: k.masked, key_tail: k.key_tail,
-    has_ak: k.has_ak, ak_masked: k.ak_masked, sk_masked: k.sk_masked,
-    enabled: k.enabled, effective_enabled: k.enabled === 1 && channelOn ? 1 : 0, weight: 1, last_used_at: k.last_used_at,
-  }
-}
-
 async function loadKeys() {
   if (!selected.value) return
   keySecrets.value = {}
   keysLoading.value = true
   try {
-    if (isUser.value) {
-      const all = await portalApi.keys()
-      keys.value = all.filter((k) => k.channel_id === selected.value!.id).map(toKeyItem)
-    } else {
-      keys.value = await channelsApi.keys(selected.value.id)
-    }
+    keys.value = await channelsApi.keys(selected.value.id)
   } finally { keysLoading.value = false }
 }
 
@@ -258,8 +201,7 @@ async function toggleKey(k: ChannelKeyItem) {
     } catch { return }
   }
   try {
-    if (isUser.value) await portalApi.updateKey(k.id, { enabled: next })
-    else await channelsApi.updateKey(k.id, { enabled: next })
+    await channelsApi.updateKey(k.id, { enabled: next })
     k.enabled = next
   } catch (e: any) { ElMessage.error('Operation failed: ' + (e?.response?.data?.error || e)) }
 }
@@ -276,7 +218,7 @@ async function loadKeySecret(k: ChannelKeyItem): Promise<{ key: string; ak: stri
   const cached = keySecrets.value[k.id]
   if (cached) return cached
   try {
-    const s = isUser.value ? await portalApi.keySecret(k.id) : await channelsApi.keySecret(k.id)
+    const s = await channelsApi.keySecret(k.id)
     keySecrets.value = { ...keySecrets.value, [k.id]: s }
     return s
   } catch (e: any) {
@@ -297,7 +239,7 @@ async function copyPart(k: ChannelKeyItem, part: 'ak' | 'sk') {
 
 async function testKeyAction(k: ChannelKeyItem) {
   try {
-    const r = isUser.value ? await portalApi.testKey(k.id) : await channelsApi.testKey(k.id)
+    const r = await channelsApi.testKey(k.id)
     if (r.ok) ElMessage.success(`Key OK (${r.latency_ms}ms)`)
     else ElMessage.error(`Key failed: ${r.error || `status ${r.status}`}`)
   } catch (e: any) {
@@ -307,8 +249,7 @@ async function testKeyAction(k: ChannelKeyItem) {
 
 async function updateKeyWeight(k: ChannelKeyItem, weight: number) {
   try {
-    if (isUser.value) await portalApi.updateKey(k.id, { weight: +weight || 1 } as any)
-    else await channelsApi.updateKey(k.id, { weight: +weight || 1 })
+    await channelsApi.updateKey(k.id, { weight: +weight || 1 })
     k.weight = +weight || 1
   } catch (e: any) { ElMessage.error('Failed to save weight') }
 }
@@ -316,19 +257,18 @@ async function updateKeyWeight(k: ChannelKeyItem, weight: number) {
 async function removeKey(k: ChannelKeyItem) {
   await ElMessageBox.confirm(`Delete key "${k.name || k.masked}"?`, 'Delete Key', { type: 'warning' })
   try {
-    if (isUser.value) await portalApi.removeKey(k.id)
-    else await channelsApi.removeKey(k.id)
+    await channelsApi.removeKey(k.id)
     keys.value = keys.value.filter((x) => x.id !== k.id)
     ElMessage.success('Deleted')
   } catch (e: any) { ElMessage.error(e?.response?.data?.error || 'Failed to delete') }
 }
 
 // Edit account (name/remark, replace secret, enable, weight, owner)
-const editKeyDialog = reactive({ visible: false, id: 0, name: '', remark: '', ak: '', sk: '', enabled: 1, weight: 1, user_id: 0, busy: false })
+const editKeyDialog = reactive({ visible: false, id: 0, name: '', remark: '', ak: '', sk: '', enabled: 1, weight: 1, busy: false })
 
 function openEditKey(k: ChannelKeyItem) {
   Object.assign(editKeyDialog, {
-    visible: true, id: k.id, name: k.name, remark: k.remark, ak: '', sk: '', enabled: k.enabled, weight: k.weight, user_id: k.user_id || 0, busy: false,
+    visible: true, id: k.id, name: k.name, remark: k.remark, ak: '', sk: '', enabled: k.enabled, weight: k.weight, busy: false,
   })
 }
 
@@ -337,16 +277,11 @@ async function submitEditKey() {
   const sk = editKeyDialog.sk.trim()
   editKeyDialog.busy = true
   try {
-    const d: any = { name: editKeyDialog.name, remark: editKeyDialog.remark, enabled: editKeyDialog.enabled, weight: +editKeyDialog.weight || 1, user_id: editKeyDialog.user_id || 0 }
+    const d: any = { name: editKeyDialog.name, remark: editKeyDialog.remark, enabled: editKeyDialog.enabled, weight: +editKeyDialog.weight || 1 }
     // 留空的字段表示保留原值；AK 与 SK 分别提交，后端各自加密存储。
     if (sk) d.sk = sk
     if (ak) d.ak = ak
-    if (isUser.value) {
-      delete d.user_id
-      await portalApi.updateKey(editKeyDialog.id, d)
-    } else {
-      await channelsApi.updateKey(editKeyDialog.id, d)
-    }
+    await channelsApi.updateKey(editKeyDialog.id, d)
     ElMessage.success(sk || ak ? 'Saved (secret updated)' : 'Saved')
     editKeyDialog.visible = false
     await loadKeys()
@@ -378,9 +313,7 @@ async function submitAdd() {
       if (!lines.length) { ElMessage.warning('Nothing to add'); return }
       entries.push(...lines.map((l) => ({ name: l.name, key: l.key })))
     }
-    const r = isUser.value
-      ? await portalApi.addKeys(selected.value.id, entries)
-      : await channelsApi.addKeys(selected.value.id, entries)
+    const r = await channelsApi.addKeys(selected.value.id, entries)
     ElMessage.success(`Added ${r.added} key(s)`)
     if (addDialog.mode === 'single') resetAddForm()
     else addDialog.batchText = ''
@@ -388,22 +321,7 @@ async function submitAdd() {
   } catch (e: any) { ElMessage.error(e?.response?.data?.error || 'Failed to add') } finally { addDialog.busy = false }
 }
 
-async function loadUsers() {
-  try { users.value = await usersApi.list() } catch { /* keep empty */ }
-}
-
-function ownerName(id: number): string {
-  if (isUser.value) return ownerLabels.value[id] || (id === 0 ? 'Admin' : '—')
-  const u = users.value.find((x) => x.id === id)
-  return u ? (u.username || u.name) : '—'
-}
-
 onMounted(async () => {
-  if (isUser.value) {
-    try { myID.value = (await portalApi.me()).id } catch { /* ignore */ }
-  } else {
-    loadUsers()
-  }
   try {
     await load()
   } catch {
@@ -430,7 +348,7 @@ onMounted(async () => {
             <div class="head">
               <span class="dim">{{ list.length }} channel(s)</span>
               <div>
-                <el-button v-if="!isUser" size="small" class="mr" :loading="clearing" :disabled="clearing" @click="clearCooldowns">
+                <el-button size="small" class="mr" :loading="clearing" :disabled="clearing" @click="clearCooldowns">
                   {{ clearing ? 'Clearing…' : 'Clear cooldowns' }}
                 </el-button>
                 <el-button
@@ -460,20 +378,14 @@ onMounted(async () => {
             <el-table-column prop="name" label="Name" min-width="180" show-overflow-tooltip />
             <el-table-column prop="adapter" label="Adapter" width="100" />
             <el-table-column prop="base_url" label="Base URL" min-width="260" show-overflow-tooltip />
-            <el-table-column label="Owner" width="130" show-overflow-tooltip>
-              <template #default="{ row }">
-                <el-tag v-if="row.user_id" size="small" type="success" effect="light">{{ ownerName(row.user_id) }}</el-tag>
-                <span v-else class="dim">Admin</span>
-              </template>
-            </el-table-column>
             <el-table-column label="Status" width="90">
               <template #default="{ row }">
-                <el-switch :model-value="row.enabled === 1" :disabled="isUser && row.user_id !== myID" @change="toggleChannel(row)" />
+                <el-switch :model-value="row.enabled === 1" @change="toggleChannel(row)" />
               </template>
             </el-table-column>
             <el-table-column prop="priority" label="Priority" width="80" />
             <el-table-column prop="weight" label="Weight" width="80" />
-            <el-table-column v-if="!isUser" label="Keys / Routes" width="120" align="right">
+            <el-table-column label="Keys / Routes" width="120" align="right">
               <template #default="{ row }">{{ row.key_count ?? 0 }} / {{ row.route_count ?? 0 }}</template>
             </el-table-column>
             <el-table-column label="Health" width="100">
@@ -483,11 +395,9 @@ onMounted(async () => {
             </el-table-column>
             <el-table-column label="Actions" width="230" fixed="right">
               <template #default="{ row }">
-                <el-button v-if="!isUser && row.adapter !== 'deepgram'" link type="primary" size="small" @click.stop="testChannel(row)">Test</el-button>
-                <template v-if="!isUser || row.user_id === myID">
-                  <el-button link type="primary" size="small" @click.stop="openEdit(row)">Edit</el-button>
-                  <el-button link type="danger" size="small" @click.stop="removeChannel(row)">Delete</el-button>
-                </template>
+                <el-button v-if="row.adapter !== 'deepgram'" link type="primary" size="small" @click.stop="testChannel(row)">Test</el-button>
+                <el-button link type="primary" size="small" @click.stop="openEdit(row)">Edit</el-button>
+                <el-button link type="danger" size="small" @click.stop="removeChannel(row)">Delete</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -529,12 +439,6 @@ onMounted(async () => {
             <el-table-column type="index" label="#" width="45" />
             <el-table-column label="Name" min-width="130" show-overflow-tooltip>
               <template #default="{ row }"><b :class="{ dim: !row.name }">{{ row.name || 'Unnamed' }}</b></template>
-            </el-table-column>
-            <el-table-column label="Owner" width="120" show-overflow-tooltip>
-              <template #default="{ row }">
-                <el-tag v-if="row.user_id" size="small" type="success">{{ row.owner_name || '—' }}</el-tag>
-                <el-tag v-else size="small" type="info">Admin</el-tag>
-              </template>
             </el-table-column>
             <el-table-column label="Remark" min-width="150" show-overflow-tooltip>
               <template #default="{ row }">{{ row.remark || '—' }}</template>
@@ -592,31 +496,14 @@ onMounted(async () => {
         <RequestLogsPanel
           dense
           fill
-          :scope="scope"
           compact
         />
       </div>
     </div>
 
     <!-- Channel edit / create -->
-    <el-dialog v-model="channelDialog.visible" :title="channelDialog.editing ? 'Edit Channel' : (isUser ? 'Add Channel / Key' : 'Add Channel')" width="560px">
-      <el-radio-group v-if="isUser && !channelDialog.editing" v-model="channelDialog.mode" class="mb">
-        <el-radio-button value="reuse">Use existing channel</el-radio-button>
-        <el-radio-button value="create">Create new channel</el-radio-button>
-      </el-radio-group>
-
-      <template v-if="isUser && !channelDialog.editing && channelDialog.mode === 'reuse'">
-        <el-alert type="info" :closable="false" class="mb" title="Prefer an existing channel — just add your key." />
-        <el-form label-width="110px">
-          <el-form-item label="Channel" required>
-            <el-select v-model="channelDialog.reuseId" style="width: 100%" filterable>
-              <el-option v-for="c in list" :key="c.id" :label="`${c.name} · ${c.base_url}`" :value="c.id" />
-            </el-select>
-          </el-form-item>
-        </el-form>
-      </template>
-
-      <el-form v-else label-width="110px">
+    <el-dialog v-model="channelDialog.visible" :title="channelDialog.editing ? 'Edit Channel' : 'Add Channel'" width="560px">
+      <el-form label-width="110px">
         <el-form-item label="Name" required><el-input v-model="channelDialog.name" /></el-form-item>
         <el-form-item label="Base URL" required><el-input v-model="channelDialog.base_url" placeholder="https://api.deepseek.com or .../v1" /></el-form-item>
         <el-form-item label="Protocol"><el-select v-model="channelDialog.adapter" style="width: 100%"><el-option label="OpenAI compatible" value="openai" />
@@ -639,8 +526,7 @@ onMounted(async () => {
       </el-form>
       <template #footer>
         <el-button @click="channelDialog.visible = false">Cancel</el-button>
-        <el-button v-if="isUser && !channelDialog.editing && channelDialog.mode === 'reuse'" type="primary" @click="continueReuse">Add Key</el-button>
-        <el-button v-else type="primary" @click="submitChannel">Save</el-button>
+        <el-button type="primary" @click="submitChannel">Save</el-button>
       </template>
     </el-dialog>
 
@@ -673,12 +559,6 @@ onMounted(async () => {
         </el-form-item>
         <el-form-item label="SK">
           <el-input v-model="editKeyDialog.sk" type="password" show-password autocomplete="new-password" name="llmgate-key-secret" placeholder="leave empty to keep current" />
-        </el-form-item>
-        <el-form-item v-if="!isUser" label="Owner">
-          <el-select v-model="editKeyDialog.user_id" style="width: 100%">
-            <el-option label="Admin / global (not used by users)" :value="0" />
-            <el-option v-for="u in users" :key="u.id" :label="`${u.name || u.username} (#${u.id})`" :value="u.id" />
-          </el-select>
         </el-form-item>
         <el-form-item label="Enabled">
           <el-switch v-model="editKeyDialog.enabled" :active-value="1" :inactive-value="0" />
@@ -729,15 +609,15 @@ onMounted(async () => {
 .keys-table :deep(.el-scrollbar__bar.is-vertical) { display: none; }
 /* AK/SK 列：值 + 复制按钮同一行，长密钥不换行撑开列宽 */
 .token-cell { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
-/* 日志固定在底部约 45% 视口高度，高度与上方 Keys 内容无关 */
-.channels-logs { flex: 0 0 45%; min-height: 200px; max-height: 65vh; display: flex; flex-direction: column; overflow: hidden; }
+/* 日志固定在底部约 20% 视口高度，高度与上方 Keys 内容无关 */
+.channels-logs { flex: 0 0 20%; min-height: 140px; max-height: 30vh; display: flex; flex-direction: column; overflow: hidden; }
 .channels-logs > * { min-height: 0; }
 /* 窄屏：取消视口锁定，页面自然流动，日志移到渠道/Key 之后 */
 @media (max-width: 900px) {
   .channels-page { height: auto; min-height: 0; }
   .channels-main { display: block; overflow: visible; }
   .keys-card, .placeholder-card { display: block; margin-top: 12px; }
-  .channels-logs { flex: 0 0 auto; height: 45vh; min-height: 200px; }
+  .channels-logs { flex: 0 0 auto; height: 20vh; min-height: 140px; }
 }
 .tip { font-size: 11.5px; color: var(--ll-muted); margin-left: 8px; }
 .mt { margin-top: 12px; }

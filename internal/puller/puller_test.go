@@ -193,7 +193,7 @@ func TestCleanupOnceDeletesOldLogs(t *testing.T) {
 	p, a, db := newPuller(t)
 	_ = a.SetSetting("log_retain_days", "1")
 	// 插入一条很旧的日志
-	_ = store.InsertLogs(db, []*models.RequestLog{{UserID: 1, DisplayModel: "m", CreatedAt: models.Now() - 100*86400, Status: "success"}})
+	_ = store.InsertLogs(db, []*models.RequestLog{{DisplayModel: "m", CreatedAt: models.Now() - 100*86400, Status: "success"}})
 	p.cleanupOnce()
 	var n int
 	_ = db.QueryRow(`SELECT COUNT(1) FROM request_logs`).Scan(&n)
@@ -205,7 +205,7 @@ func TestCleanupOnceDeletesOldLogs(t *testing.T) {
 func TestCleanupOnceDisabledWhenDaysZero(t *testing.T) {
 	p, a, db := newPuller(t)
 	_ = a.SetSetting("log_retain_days", "0")
-	_ = store.InsertLogs(db, []*models.RequestLog{{UserID: 1, DisplayModel: "m", CreatedAt: 1, Status: "success"}})
+	_ = store.InsertLogs(db, []*models.RequestLog{{DisplayModel: "m", CreatedAt: 1, Status: "success"}})
 	p.cleanupOnce()
 	var n int
 	_ = db.QueryRow(`SELECT COUNT(1) FROM request_logs`).Scan(&n)

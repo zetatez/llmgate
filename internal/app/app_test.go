@@ -156,32 +156,22 @@ func TestFirstEnabledKey(t *testing.T) {
 	}
 }
 
-func TestFirstEnabledKeyPrefersGlobal(t *testing.T) {
+func TestFirstEnabledKeyReturnsEnabledKey(t *testing.T) {
 	a := newApp(t, &config.Config{})
 	chID, err := store.CreateChannel(a.DB, &models.Channel{Name: "c", BaseURL: "http://x", Adapter: "openai", Weight: 1, TimeoutMS: 1000, Enabled: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	encUser, _ := a.Secret.Encrypt("user-key")
-	encGlobal, _ := a.Secret.Encrypt("global-key")
-	// 先插入用户私有 Key（user_id=7），再插入全局 Key（user_id=0）：应优先全局
+	enc1, _ := a.Secret.Encrypt("first-key")
+	enc2, _ := a.Secret.Encrypt("second-key")
 	if err := store.AddChannelKeys(a.DB, chID, []store.KeyInput{
-		{UserID: 7, Encrypted: encUser},
-		{UserID: 0, Encrypted: encGlobal},
+		{Name: "a", Encrypted: enc1},
+		{Name: "b", Encrypted: enc2},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	k, err := a.FirstEnabledKey(chID)
-	if err != nil || k != "global-key" {
-		t.Fatalf("FirstEnabledKey should prefer global key, got %q err %v", k, err)
-	}
-	// 仅有用户私有 Key 时回退（保持功能可用）
-	ch2, _ := store.CreateChannel(a.DB, &models.Channel{Name: "c2", BaseURL: "http://x", Adapter: "openai", Weight: 1, TimeoutMS: 1000, Enabled: 1})
-	if err := store.AddChannelKeys(a.DB, ch2, []store.KeyInput{{UserID: 7, Encrypted: encUser}}); err != nil {
-		t.Fatal(err)
-	}
-	if k, err := a.FirstEnabledKey(ch2); err != nil || k != "user-key" {
-		t.Fatalf("FirstEnabledKey should fall back to user key, got %q err %v", k, err)
+	if k, err := a.FirstEnabledKey(chID); err != nil || k != "first-key" {
+		t.Fatalf("FirstEnabledKey = %q err %v, want first-key", k, err)
 	}
 }
 
@@ -199,16 +189,11 @@ func TestKeyTailAndTokenTail(t *testing.T) {
 		t.Fatalf("KeyTail(empty) = %q", got)
 	}
 
-	if got := a.TokenTail(nil); got != "" {
-		t.Fatalf("TokenTail(nil) = %q want empty", got)
+	if got := a.TokenTail(""); got != "" {
+		t.Fatalf("TokenTail(empty) = %q want empty", got)
 	}
-	u := &models.User{TokenEnc: enc}
-	if got := a.TokenTail(u); got != "1234" {
+	if got := a.TokenTail(enc); got != "1234" {
 		t.Fatalf("TokenTail = %q want 1234", got)
-	}
-	u2 := &models.User{TokenEnc: ""}
-	if got := a.TokenTail(u2); got != "" {
-		t.Fatalf("TokenTail(empty enc) = %q", got)
 	}
 }
 

@@ -9,15 +9,14 @@ import (
 	"llmgate/internal/models"
 )
 
-// queryLogSelect 附带渠道名/用户名（联表，仅查询用）
-const queryLogSelect = `lg.id, lg.user_id, COALESCE(NULLIF(u.username,''), u.name, ''), lg.display_model, lg.channel_id, lg.key_id, lg.key_owner_id, COALESCE(ch.name,''), lg.upstream_model, lg.prompt_tokens, lg.completion_tokens, lg.total_tokens, lg.latency_ms, lg.status, lg.error_code, lg.stream, lg.created_at`
+// queryLogSelect 附带渠道名（联表，仅查询用）
+const queryLogSelect = `lg.id, lg.display_model, lg.channel_id, lg.key_id, COALESCE(ch.name,''), lg.upstream_model, lg.prompt_tokens, lg.completion_tokens, lg.total_tokens, lg.latency_ms, lg.status, lg.error_code, lg.stream, lg.created_at`
 
 // insertLogCols 不含 id，交由 AUTOINCREMENT 分配。
-const insertLogCols = `user_id, display_model, channel_id, key_id, key_owner_id, upstream_model, prompt_tokens, completion_tokens, total_tokens, latency_ms, status, error_code, stream, created_at`
+const insertLogCols = `display_model, channel_id, key_id, upstream_model, prompt_tokens, completion_tokens, total_tokens, latency_ms, status, error_code, stream, created_at, day_key, hour_key`
 
 // LogFilter 请求日志查询条件。
 type LogFilter struct {
-	UserID       int64 // >0 时仅返回该用户的日志
 	DisplayModel string
 	Status       string
 	ChannelID    int64
@@ -40,22 +39,25 @@ func InsertLogs(db *sql.DB, logs []*models.RequestLog) error {
 			sb.WriteString(",")
 		}
 		sb.WriteString("(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-		args = append(args, l.UserID, l.DisplayModel, l.ChannelID, l.KeyID, l.KeyOwnerID, l.UpstreamModel,
+		day, hour := logBucketKeys(l.CreatedAt)
+		args = append(args, l.DisplayModel, l.ChannelID, l.KeyID, l.UpstreamModel,
 			l.PromptTokens, l.CompletionTokens, l.TotalTokens, l.LatencyMS,
-			l.Status, l.ErrorCode, l.Stream, l.CreatedAt)
+			l.Status, l.ErrorCode, l.Stream, l.CreatedAt, day, hour)
 	}
 	_, err := db.Exec(sb.String(), args...)
 	return err
+}
+
+// logBucketKeys 按进程本地时区生成日志的日/小时键，供统计查询走索引分组。
+func logBucketKeys(createdAt int64) (day, hour string) {
+	t := time.Unix(createdAt, 0).In(time.Local)
+	return t.Format("2006-01-02"), t.Format("2006-01-02 15")
 }
 
 // QueryLogs 查询请求日志。
 func QueryLogs(db *sql.DB, f LogFilter) ([]*models.RequestLog, error) {
 	where := []string{"1=1"}
 	args := []any{}
-	if f.UserID > 0 {
-		where = append(where, "lg.user_id = ?")
-		args = append(args, f.UserID)
-	}
 	if f.DisplayModel != "" {
 		where = append(where, "lg.display_model = ?")
 		args = append(args, f.DisplayModel)
@@ -80,7 +82,7 @@ func QueryLogs(db *sql.DB, f LogFilter) ([]*models.RequestLog, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
-	q := fmt.Sprintf(`SELECT %s FROM request_logs lg LEFT JOIN channels ch ON ch.id = lg.channel_id LEFT JOIN users u ON u.id = lg.user_id WHERE %s ORDER BY lg.id DESC LIMIT ? OFFSET ?`,
+	q := fmt.Sprintf(`SELECT %s FROM request_logs lg LEFT JOIN channels ch ON ch.id = lg.channel_id WHERE %s ORDER BY lg.id DESC LIMIT ? OFFSET ?`,
 		queryLogSelect, strings.Join(where, " AND "))
 	args = append(args, limit, f.Offset)
 	rows, err := db.Query(q, args...)
@@ -91,7 +93,7 @@ func QueryLogs(db *sql.DB, f LogFilter) ([]*models.RequestLog, error) {
 	var out []*models.RequestLog
 	for rows.Next() {
 		l := &models.RequestLog{}
-		if err := rows.Scan(&l.ID, &l.UserID, &l.UserName, &l.DisplayModel, &l.ChannelID, &l.KeyID, &l.KeyOwnerID, &l.ChannelName, &l.UpstreamModel,
+		if err := rows.Scan(&l.ID, &l.DisplayModel, &l.ChannelID, &l.KeyID, &l.ChannelName, &l.UpstreamModel,
 			&l.PromptTokens, &l.CompletionTokens, &l.TotalTokens, &l.LatencyMS,
 			&l.Status, &l.ErrorCode, &l.Stream, &l.CreatedAt); err != nil {
 			return nil, err
@@ -105,10 +107,6 @@ func QueryLogs(db *sql.DB, f LogFilter) ([]*models.RequestLog, error) {
 func CountLogs(db *sql.DB, f LogFilter) (int64, error) {
 	where := []string{"1=1"}
 	args := []any{}
-	if f.UserID > 0 {
-		where = append(where, "user_id = ?")
-		args = append(args, f.UserID)
-	}
 	if f.DisplayModel != "" {
 		where = append(where, "display_model = ?")
 		args = append(args, f.DisplayModel)
@@ -150,9 +148,8 @@ func UsageByHour(db *sql.DB, hours int) ([]UsageHourPoint, error) {
 	start := now.Add(time.Duration(-(hours - 1)) * time.Hour)
 	startHour := time.Date(start.Year(), start.Month(), start.Day(), start.Hour(), 0, 0, 0, start.Location())
 	rows, err := db.Query(`
-		SELECT strftime('%Y-%m-%d %H', created_at, 'unixepoch', 'localtime') AS hr,
-			COUNT(*), SUM(total_tokens)
-		FROM request_logs WHERE created_at >= ? GROUP BY hr`, startHour.Unix())
+		SELECT hour_key AS hr, COUNT(*), SUM(total_tokens)
+		FROM request_logs WHERE created_at >= ? GROUP BY hour_key`, startHour.Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -200,13 +197,13 @@ func UsageModelByDay(db *sql.DB, days int) ([]UsageModelPoint, error) {
 		days = 7
 	}
 	rows, err := db.Query(`
-		SELECT strftime('%Y-%m-%d', created_at, 'unixepoch', 'localtime') AS day,
+		SELECT day_key AS day,
 			COALESCE(display_model, 'unknown'),
 			COUNT(*), SUM(total_tokens)
 		FROM request_logs
 		WHERE created_at >= ?
-		GROUP BY day, display_model
-		ORDER BY day ASC, display_model ASC`, unixDayStart(days-1))
+		GROUP BY day_key, display_model
+		ORDER BY day_key ASC, display_model ASC`, unixDayStart(days-1))
 	if err != nil {
 		return nil, err
 	}
@@ -230,7 +227,7 @@ func UsageByDay(db *sql.DB, days int) ([]UsagePoint, error) {
 		days = 7
 	}
 	rows, err := db.Query(`
-		SELECT strftime('%Y-%m-%d', created_at, 'unixepoch', 'localtime') AS day,
+		SELECT day_key AS day,
 			COUNT(*),
 			SUM(CASE WHEN status='success' THEN 1 ELSE 0 END),
 			SUM(CASE WHEN status!='success' THEN 1 ELSE 0 END),
@@ -238,8 +235,8 @@ func UsageByDay(db *sql.DB, days int) ([]UsagePoint, error) {
 			SUM(prompt_tokens)
 		FROM request_logs
 		WHERE created_at >= ?
-		GROUP BY day
-		ORDER BY day ASC`, unixDayStart(days-1))
+		GROUP BY day_key
+		ORDER BY day_key ASC`, unixDayStart(days-1))
 	if err != nil {
 		return nil, err
 	}
@@ -353,145 +350,6 @@ func UsageByModel(db *sql.DB, from, to int64) ([]ModelUsage, error) {
 	return out, rows.Err()
 }
 
-// UserModelUsage 单个用户对单个模型的用量聚合。
-type UserModelUsage struct {
-	UserID         int64  `json:"user_id"`
-	UserName       string `json:"user_name"`
-	Model          string `json:"model"`
-	Requests       int64  `json:"requests"`
-	PromptTokens   int64  `json:"prompt_tokens"`
-	CompletionToks int64  `json:"completion_tokens"`
-	TotalTokens    int64  `json:"total_tokens"`
-}
-
-// UsageByUserModel 按 用户×模型 聚合区间 [from,to) 的用量（请求次数 / 上传token / 下载token / 费用）。
-func UsageByUserModel(db *sql.DB, from, to int64) ([]UserModelUsage, error) {
-	q := `
-		SELECT lg.user_id, COALESCE(NULLIF(u.username,''), u.name, ''), lg.display_model,
-			COUNT(*),
-			SUM(lg.prompt_tokens), SUM(lg.completion_tokens), SUM(lg.total_tokens)
-		FROM request_logs lg
-		LEFT JOIN users u ON u.id = lg.user_id
-		WHERE 1=1`
-	args := []any{}
-	if from > 0 {
-		q += ` AND lg.created_at >= ?`
-		args = append(args, from)
-	}
-	if to > 0 {
-		q += ` AND lg.created_at < ?`
-		args = append(args, to)
-	}
-	q += ` GROUP BY lg.user_id, lg.display_model ORDER BY lg.user_id ASC, SUM(lg.total_tokens) DESC`
-
-	rows, err := db.Query(q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []UserModelUsage
-	for rows.Next() {
-		var m UserModelUsage
-		var req, ptok, ctok, ttok sql.NullInt64
-		if err := rows.Scan(&m.UserID, &m.UserName, &m.Model, &req, &ptok, &ctok, &ttok); err != nil {
-			return nil, err
-		}
-		m.Requests, m.PromptTokens = req.Int64, ptok.Int64
-		m.CompletionToks, m.TotalTokens = ctok.Int64, ttok.Int64
-		out = append(out, m)
-	}
-	return out, rows.Err()
-}
-
-// UserUsage 单个用户在区间内的用量聚合（含成功次数）。
-type UserUsage struct {
-	UserID           int64  `json:"user_id"`
-	UserName         string `json:"user_name"`
-	Requests         int64  `json:"requests"`
-	Success          int64  `json:"success"`
-	PromptTokens     int64  `json:"prompt_tokens"`
-	CompletionTokens int64  `json:"completion_tokens"`
-	TotalTokens      int64  `json:"total_tokens"`
-}
-
-// UsageByUser 按用户聚合区间 [from,to) 的用量（请求次数/成功次数/上传/下载/合计/费用），按 token 降序。
-// 供"团队共享统计"使用（所有用户可见）。
-func UsageByUser(db *sql.DB, from, to int64) ([]UserUsage, error) {
-	q := `
-		SELECT lg.user_id, COALESCE(NULLIF(u.username,''), u.name, ''),
-			COUNT(*),
-			SUM(CASE WHEN lg.status='success' THEN 1 ELSE 0 END),
-			SUM(lg.prompt_tokens), SUM(lg.completion_tokens), SUM(lg.total_tokens)
-		FROM request_logs lg
-		LEFT JOIN users u ON u.id = lg.user_id
-		WHERE 1=1`
-	args := []any{}
-	if from > 0 {
-		q += ` AND lg.created_at >= ?`
-		args = append(args, from)
-	}
-	if to > 0 {
-		q += ` AND lg.created_at < ?`
-		args = append(args, to)
-	}
-	q += ` GROUP BY lg.user_id ORDER BY SUM(lg.total_tokens) DESC`
-	rows, err := db.Query(q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []UserUsage
-	for rows.Next() {
-		var m UserUsage
-		var req, suc, ptok, ctok, ttok sql.NullInt64
-		if err := rows.Scan(&m.UserID, &m.UserName, &req, &suc, &ptok, &ctok, &ttok); err != nil {
-			return nil, err
-		}
-		m.Requests, m.Success = req.Int64, suc.Int64
-		m.PromptTokens, m.CompletionTokens, m.TotalTokens = ptok.Int64, ctok.Int64, ttok.Int64
-		out = append(out, m)
-	}
-	return out, rows.Err()
-}
-
-// UsageEarned 某用户作为"贡献者"在区间内被他人使用的聚合。
-type UsageEarned struct {
-	Calls int64 `json:"calls"`
-	In    int64 `json:"in_tokens"`
-	Out   int64 `json:"out_tokens"`
-}
-
-// UsageEarnedByUser 按贡献者(key_owner_id)聚合区间 [from,to) 的成功请求。
-func UsageEarnedByUser(db *sql.DB, from, to int64) (map[int64]UsageEarned, error) {
-	q := `SELECT key_owner_id, COUNT(*), SUM(prompt_tokens), SUM(completion_tokens)
-		FROM request_logs WHERE status='success' AND key_owner_id > 0`
-	args := []any{}
-	if from > 0 {
-		q += ` AND created_at >= ?`
-		args = append(args, from)
-	}
-	if to > 0 {
-		q += ` AND created_at < ?`
-		args = append(args, to)
-	}
-	q += ` GROUP BY key_owner_id`
-	rows, err := db.Query(q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[int64]UsageEarned{}
-	for rows.Next() {
-		var id int64
-		var calls, in, oc sql.NullInt64
-		if err := rows.Scan(&id, &calls, &in, &oc); err != nil {
-			return nil, err
-		}
-		out[id] = UsageEarned{Calls: calls.Int64, In: in.Int64, Out: oc.Int64}
-	}
-	return out, rows.Err()
-}
-
 // ChannelDayStats 各渠道当日请求/错误数（用于健康卡片）。
 type ChannelDayStats struct {
 	ChannelID int64  `json:"channel_id"`
@@ -544,7 +402,6 @@ func RecentFailures(db *sql.DB, n int) ([]*models.RequestLog, error) {
 	}
 	rows, err := db.Query(`SELECT `+queryLogSelect+` FROM request_logs lg
 		LEFT JOIN channels ch ON ch.id = lg.channel_id
-		LEFT JOIN users u ON u.id = lg.user_id
 		WHERE lg.status != 'success' ORDER BY lg.id DESC LIMIT ?`, n)
 	if err != nil {
 		return nil, err
@@ -553,7 +410,7 @@ func RecentFailures(db *sql.DB, n int) ([]*models.RequestLog, error) {
 	var out []*models.RequestLog
 	for rows.Next() {
 		l := &models.RequestLog{}
-		if err := rows.Scan(&l.ID, &l.UserID, &l.UserName, &l.DisplayModel, &l.ChannelID, &l.KeyID, &l.KeyOwnerID, &l.ChannelName, &l.UpstreamModel,
+		if err := rows.Scan(&l.ID, &l.DisplayModel, &l.ChannelID, &l.KeyID, &l.ChannelName, &l.UpstreamModel,
 			&l.PromptTokens, &l.CompletionTokens, &l.TotalTokens, &l.LatencyMS,
 			&l.Status, &l.ErrorCode, &l.Stream, &l.CreatedAt); err != nil {
 			return nil, err

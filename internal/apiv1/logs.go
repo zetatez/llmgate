@@ -19,30 +19,6 @@ func RegisterLogRoutes(g *gin.RouterGroup, a *app.App) {
 	g.GET("/count", countLogs(a))
 	g.GET("/usage/dashboard", usageDashboard(a))
 	g.GET("/usage/by-model", usageByModel(a))
-	g.GET("/usage/by-user-model", usageByUserModel(a))
-}
-
-// usageByUserModel 用户×模型用量。days=1 今天 / 7 近7天 / 0 全部（默认 7）。
-func usageByUserModel(a *app.App) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		days := 7
-		if v := c.Query("days"); v != "" {
-			n, err := strconv.Atoi(v)
-			if err == nil && n >= 0 {
-				days = n
-			}
-		}
-		var from, to int64
-		if days > 0 {
-			from = dayStartOffset(days - 1)
-		}
-		list, err := store.UsageByUserModel(a.DB, from, to)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"data": list})
-	}
 }
 
 // dayStartOffset 返回 N 天前 0 点的 unix 秒（本地时区）。
@@ -110,10 +86,6 @@ func parseLogFilter(c *gin.Context) store.LogFilter {
 		id, _ := strconv.ParseInt(v, 10, 64)
 		f.ChannelID = id
 	}
-	if v := c.Query("user_id"); v != "" {
-		id, _ := strconv.ParseInt(v, 10, 64)
-		f.UserID = id
-	}
 	if v := c.Query("from"); v != "" {
 		f.From, _ = strconv.ParseInt(v, 10, 64)
 	}
@@ -144,19 +116,6 @@ type dashboardPayload struct {
 }
 
 func usageDashboard(a *app.App) gin.HandlerFunc {
-	return dashboardPayloadHandler(a, 0)
-}
-
-// userDashboard 普通用户仪表盘：与 admin 同结构，但数据仅限本人。
-func userDashboard(a *app.App) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		u := currentUser(c)
-		dashboardPayloadHandler(a, u.ID)(c)
-	}
-}
-
-// dashboardPayloadHandler 生成仪表盘数据；userID=0 表示全平台，>0 表示仅该用户。
-func dashboardPayloadHandler(a *app.App, userID int64) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		days := 7
 		if v := c.Query("days"); v != "" {
@@ -179,52 +138,27 @@ func dashboardPayloadHandler(a *app.App, userID int64) gin.HandlerFunc {
 		dayStartT := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 		curFrom := dayStartT.AddDate(0, 0, -(days - 1)).Unix()
 		prevFrom := dayStartT.AddDate(0, 0, -(2*days - 1)).Unix()
-		if userID > 0 {
-			week, err = store.UserUsageByDay(a.DB, userID, days)
-			if err == nil {
-				weekModels, err = store.UserUsageModelByDay(a.DB, userID, days)
-			}
-			if err == nil {
-				modelStats, err = store.UserUsageByModel(a.DB, userID, curFrom, 0)
-			}
-			if err == nil {
-				modelPrev, err = store.UserUsageByModel(a.DB, userID, prevFrom, curFrom)
-			}
-			if err == nil {
-				hours, err = store.UserUsageByHour(a.DB, userID, 24)
-			}
-			if err == nil {
-				today, err = store.UserUsageSummary(a.DB, userID, dayStartT.Unix())
-			}
-			if err == nil {
-				channelStats, err = store.UserChannelStatsToday(a.DB, userID)
-			}
-			if err == nil {
-				fails, err = store.UserRecentFailures(a.DB, userID, 10)
-			}
-		} else {
-			week, err = store.UsageByDay(a.DB, days)
-			if err == nil {
-				weekModels, err = store.UsageModelByDay(a.DB, days)
-			}
-			if err == nil {
-				modelStats, err = store.UsageByModel(a.DB, curFrom, 0)
-			}
-			if err == nil {
-				modelPrev, err = store.UsageByModel(a.DB, prevFrom, curFrom)
-			}
-			if err == nil {
-				hours, err = store.UsageByHour(a.DB, 24)
-			}
-			if err == nil {
-				today, err = store.UsageSummaryRange(a.DB, dayStartT.Unix())
-			}
-			if err == nil {
-				channelStats, err = store.ChannelStatsToday(a.DB)
-			}
-			if err == nil {
-				fails, err = store.RecentFailures(a.DB, 10)
-			}
+		week, err = store.UsageByDay(a.DB, days)
+		if err == nil {
+			weekModels, err = store.UsageModelByDay(a.DB, days)
+		}
+		if err == nil {
+			modelStats, err = store.UsageByModel(a.DB, curFrom, 0)
+		}
+		if err == nil {
+			modelPrev, err = store.UsageByModel(a.DB, prevFrom, curFrom)
+		}
+		if err == nil {
+			hours, err = store.UsageByHour(a.DB, 24)
+		}
+		if err == nil {
+			today, err = store.UsageSummaryRange(a.DB, dayStartT.Unix())
+		}
+		if err == nil {
+			channelStats, err = store.ChannelStatsToday(a.DB)
+		}
+		if err == nil {
+			fails, err = store.RecentFailures(a.DB, 10)
 		}
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})

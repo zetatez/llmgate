@@ -2,16 +2,12 @@
 import { ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { loginAdmin, loginUser } from '../api/client'
+import { loginAdmin } from '../api/client'
 
 const router = useRouter()
 const route = useRoute()
 
-const tab = ref<'user' | 'admin'>('user')
-
 const token = ref('')
-const username = ref('')
-const password = ref('')
 const loading = ref(false)
 
 function redirectTo(fallback: string) {
@@ -21,7 +17,7 @@ function redirectTo(fallback: string) {
   router.push(target)
 }
 
-async function onAdminSubmit() {
+async function onSubmit() {
   if (!token.value.trim()) {
     ElMessage.warning('Please enter the admin token')
     return
@@ -39,25 +35,6 @@ async function onAdminSubmit() {
     loading.value = false
   }
 }
-
-async function onUserSubmit() {
-  if (!username.value.trim() || !password.value) {
-    ElMessage.warning('Please enter username and password')
-    return
-  }
-  loading.value = true
-  try {
-    const ok = await loginUser(username.value.trim(), password.value)
-    if (!ok) {
-      ElMessage.error('Invalid username or password')
-      return
-    }
-    ElMessage.success('Logged in')
-    redirectTo('/user/overview')
-  } finally {
-    loading.value = false
-  }
-}
 </script>
 
 <template>
@@ -68,37 +45,19 @@ async function onUserSubmit() {
       <div class="brand">
         <span class="logo-mark">LG</span>
         <div class="brand-text">
-          <h2 class="title">LLMGate</h2>
+          <h2 class="title">LLMGATE</h2>
           <p class="subtitle">Sign in to continue</p>
         </div>
       </div>
 
-      <el-tabs v-model="tab" stretch>
-        <el-tab-pane label="User" name="user">
-          <el-form @submit.prevent="onUserSubmit">
-            <el-form-item>
-              <el-input v-model="username" placeholder="Username" size="large" @keyup.enter="onUserSubmit" />
-            </el-form-item>
-            <el-form-item>
-              <el-input v-model="password" type="password" placeholder="Password" size="large" show-password @keyup.enter="onUserSubmit" />
-            </el-form-item>
-            <el-button type="primary" class="w-full" size="large" :loading="loading" @click="onUserSubmit">
-              Sign In
-            </el-button>
-          </el-form>
-        </el-tab-pane>
-
-        <el-tab-pane label="Admin" name="admin">
-          <el-form @submit.prevent="onAdminSubmit">
-            <el-form-item>
-              <el-input v-model="token" type="password" placeholder="Admin token" size="large" show-password @keyup.enter="onAdminSubmit" />
-            </el-form-item>
-            <el-button type="primary" class="w-full" size="large" :loading="loading" @click="onAdminSubmit">
-              Sign In
-            </el-button>
-          </el-form>
-        </el-tab-pane>
-      </el-tabs>
+      <el-form @submit.prevent="onSubmit">
+        <el-form-item>
+          <el-input v-model="token" type="password" placeholder="Admin token" size="large" show-password @keyup.enter="onSubmit" />
+        </el-form-item>
+        <el-button type="primary" class="w-full" size="large" :loading="loading" @click="onSubmit">
+          Sign In
+        </el-button>
+      </el-form>
     </el-card>
   </div>
 </template>

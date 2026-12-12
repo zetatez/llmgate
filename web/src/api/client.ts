@@ -40,7 +40,7 @@ export async function logoutAdmin(): Promise<void> {
   }
 }
 
-type SessionRole = 'admin' | 'user' | 'anonymous'
+type SessionRole = 'admin' | 'anonymous'
 
 // 一次请求获取当前会话身份（供路由守卫判定，避免两次串行校验）。
 export async function getSession(): Promise<{ role: SessionRole }> {
@@ -51,40 +51,5 @@ export async function getSession(): Promise<{ role: SessionRole }> {
     return { role: (body?.role as SessionRole) || 'anonymous' }
   } catch {
     return { role: 'anonymous' }
-  }
-}
-
-// 用户端 API client：会话凭据同样是 httpOnly Cookie（与管理员端相互独立）。
-export const userApi = axios.create({
-  baseURL: '/api/user',
-  withCredentials: true,
-})
-
-userApi.interceptors.response.use(
-  (res) => res,
-  (err) => {
-    if (err.response?.status === 401) {
-      window.location.href = '/login'
-    }
-    return Promise.reject(err)
-  },
-)
-
-// 登录：用户名 + 密码 → 建立用户端会话。
-export async function loginUser(username: string, password: string): Promise<boolean> {
-  try {
-    await axios.post('/api/user/login', { username, password }, { withCredentials: true })
-    return true
-  } catch {
-    return false
-  }
-}
-
-// 登出：清除用户端会话 Cookie。
-export async function logoutUser(): Promise<void> {
-  try {
-    await axios.post('/api/user/logout', {}, { withCredentials: true })
-  } catch {
-    /* 忽略 */
   }
 }

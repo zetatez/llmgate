@@ -47,19 +47,6 @@ func TestChannelFunctionsClosedDB(t *testing.T) {
 	}
 }
 
-func TestUserFunctionsClosedDB(t *testing.T) {
-	db := newClosedDB(t)
-	if _, err := ListUsers(db); err == nil {
-		t.Fatal("ListUsers should error on closed db")
-	}
-	if _, err := CreateUser(db, &models.User{Name: "x"}); err == nil {
-		t.Fatal("CreateUser should error on closed db")
-	}
-	if err := UpdateUser(db, &models.User{ID: 1}); err == nil {
-		t.Fatal("UpdateUser should error on closed db")
-	}
-}
-
 func TestRouteFunctionsClosedDB(t *testing.T) {
 	db := newClosedDB(t)
 	if _, err := ListModelRoutes(db); err == nil {
@@ -95,9 +82,6 @@ func TestLogFunctionsClosedDB(t *testing.T) {
 	}
 	if _, err := UsageByModel(db, 0, 0); err == nil {
 		t.Fatal("UsageByModel should error on closed db")
-	}
-	if _, err := UsageByUserModel(db, 0, 0); err == nil {
-		t.Fatal("UsageByUserModel should error on closed db")
 	}
 	if _, err := ChannelStatsToday(db); err == nil {
 		t.Fatal("ChannelStatsToday should error on closed db")

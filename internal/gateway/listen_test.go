@@ -152,14 +152,6 @@ func TestDeepgramPrerecorded(t *testing.T) {
 	if string(gotBody) != string(audio) {
 		t.Fatalf("upstream body = %q", gotBody)
 	}
-	// 2.5s * 1000 tokens/s，计入消费者 in_spent。
-	var spent int64
-	if err := e.db.QueryRow(`SELECT in_spent FROM users WHERE id=?`, e.userID).Scan(&spent); err != nil {
-		t.Fatal(err)
-	}
-	if spent != 2500 {
-		t.Fatalf("in_spent = %d, want 2500", spent)
-	}
 }
 
 func TestDeepgramPrerecordedNoDeepgramChannel(t *testing.T) {

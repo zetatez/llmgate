@@ -53,7 +53,6 @@ func (r *Router) ForwardRawCandidates(ctx context.Context, cands []Candidate, bo
 	var detRoute models.ModelRoute
 	var detCode int
 	var detKeyID int64
-	var detKeyOwnerID int64
 	detProvided := false
 
 	for {
@@ -165,7 +164,6 @@ func (r *Router) ForwardRawCandidates(ctx context.Context, cands []Candidate, bo
 				detChannel = cand.Channel
 				detRoute = cand.Route
 				detKeyID = key.ID
-				detKeyOwnerID = key.UserID
 			}
 			continue
 		case code == http.StatusTooManyRequests || code == http.StatusPaymentRequired || code == http.StatusForbidden:
@@ -228,7 +226,6 @@ func (r *Router) ForwardRawCandidates(ctx context.Context, cands []Candidate, bo
 				Channel:     cand.Channel,
 				Route:       cand.Route,
 				KeyID:       key.ID,
-				KeyOwnerID:  key.UserID,
 				Retries:     attempts,
 			}, nil
 		}
@@ -246,7 +243,6 @@ func (r *Router) ForwardRawCandidates(ctx context.Context, cands []Candidate, bo
 			Channel:     detChannel,
 			Route:       detRoute,
 			KeyID:       detKeyID,
-			KeyOwnerID:  detKeyOwnerID,
 			Retries:     attempts,
 		}, nil
 	}

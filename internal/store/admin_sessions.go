@@ -41,3 +41,9 @@ func DeleteAllAdminSessions(db *sql.DB) error {
 	_, err := db.Exec(`DELETE FROM admin_sessions`)
 	return err
 }
+
+// CleanupExpiredSessions 清理过期的管理员会话（启动时 + 后台定时调用）。
+func CleanupExpiredSessions(db *sql.DB) error {
+	_, err := db.Exec(`DELETE FROM admin_sessions WHERE expires_at > 0 AND expires_at <= ?`, models.Now())
+	return err
+}

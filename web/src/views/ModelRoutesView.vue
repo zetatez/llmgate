@@ -1,24 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { channelsApi, modelRoutesApi, portalApi } from '../api'
-import type { Channel, ModelRoute, UserChannel, UserRoute } from '../api'
+import { channelsApi, modelRoutesApi } from '../api'
+import type { Channel, ModelRoute } from '../api'
 
-const props = defineProps<{ scope?: 'admin' | 'user' }>()
-const isUser = computed(() => props.scope === 'user')
-const myRouteIDs = ref<Set<number>>(new Set())
-const myChannelIDs = ref<Set<number>>(new Set())
-import { vendorOf } from '../utils/vendor'
 
 const list = ref<ModelRoute[]>([])
 const channels = ref<Channel[]>([])
 const loading = ref(false)
 const search = ref('')
 const statusFilter = ref<'all' | 'active' | 'inactive'>('all')
-const vendor = ref('all')
 const expandedKeys = ref<string[]>([])
 const page = ref(1)
 const pageSize = ref(20)
+const activeTab = ref<'synced' | 'custom'>('synced')
 
 const dialog = reactive({ visible: false, id: 0, display_name: '', channel_id: 0, upstream_model: '', priority: 0, weight: 1, enabled: 1 })
 
@@ -28,13 +23,12 @@ interface Group {
   count: number
   enabledCount: number
   defaultChannel: string
-  vendor: string
 }
 
 const groups = computed<Group[]>(() => {
   const m = new Map<string, ModelRoute[]>()
   for (const r of list.value) {
-    // 自定义路由只在 Custom Routes 区块展示，不混入 Synced Models
+    // 自定义路由只在 Custom Routes 区块展示，不混入 Synced Routes
     if (isCustomRoute(r)) continue
     if (!m.has(r.display_name)) m.set(r.display_name, [])
     m.get(r.display_name)!.push(r)
@@ -47,7 +41,6 @@ const groups = computed<Group[]>(() => {
       count: routes.length,
       enabledCount: enabled.length,
       defaultChannel: enabled[0]?.channel_name || routes[0]?.channel_name || '',
-      vendor: vendorOf(name),
     }
   })
 })
@@ -62,18 +55,9 @@ function sortActiveFirst<T extends { display_name: string; enabledCount: number 
   })
 }
 
-const vendors = computed(() => {
-  const m = new Map<string, number>()
-  for (const g of groups.value) m.set(g.vendor, (m.get(g.vendor) || 0) + 1)
-  return [...m.entries()]
-    .map(([name, count]) => ({ name, count }))
-    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
-})
-
 const filtered = computed(() => {
   const q = search.value.trim().toLowerCase()
   const out = groups.value.filter((g) => {
-    if (vendor.value !== 'all' && g.vendor !== vendor.value) return false
     if (statusFilter.value === 'active' && g.enabledCount === 0) return false
     if (statusFilter.value === 'inactive' && g.enabledCount > 0) return false
     if (!q) return true
@@ -91,21 +75,9 @@ const paged = computed(() => {
   return filtered.value.slice(start, start + pageSize.value)
 })
 
-watch([search, statusFilter, vendor], () => { page.value = 1 })
+watch([search, statusFilter], () => { page.value = 1 })
 
-const channelOptions = computed(() => isUser.value ? channels.value.filter((c) => myChannelIDs.value.has(c.id)) : channels.value)
-
-function canManage(r: ModelRoute): boolean {
-  return !isUser.value || myRouteIDs.value.has(r.id)
-}
-
-function toModelRoute(r: UserRoute): ModelRoute {
-  return {
-    id: r.id, display_name: r.display_name, channel_id: r.channel_id, channel_name: r.channel_name,
-    channel_enabled: r.channel_enabled ?? 1, effective_enabled: r.effective_enabled,
-    upstream_model: r.upstream_model, priority: r.priority, weight: r.weight, enabled: r.enabled,
-  }
-}
+const channelOptions = computed(() => channels.value)
 
 const upstreamByChannel = computed(() => {
   const m = new Map<number, string[]>()
@@ -170,8 +142,7 @@ async function saveCustomGroup() {
   try {
     // 编辑模式：按"原名字"删除旧路由再重建（用户可能改了名）
     if (customDialog.editing && customDialog.originalName) {
-      const old = (customGroups.value.find((g) => g.display_name === customDialog.originalName)?.routes ?? [])
-        .filter((r) => canManage(r))
+      const old = customGroups.value.find((g) => g.display_name === customDialog.originalName)?.routes ?? []
       for (const r of old) {
         await apiRemove(r.id)
       }
@@ -193,7 +164,7 @@ function openCustomEdit(g: { display_name: string; routes: ModelRoute[] }) {
   customDialog.editing = true
   customDialog.name = g.display_name
   customDialog.originalName = g.display_name
-  customDialog.rows = (isUser.value ? g.routes.filter((r) => canManage(r)) : g.routes).map((r) => ({
+  customDialog.rows = g.routes.map((r) => ({
     channel_id: r.channel_id, upstream_model: r.upstream_model, priority: r.priority, weight: r.weight, enabled: r.enabled,
   }))
   customDialog.visible = true
@@ -208,9 +179,7 @@ async function deleteCustomMapping(r: ModelRoute) {
 async function deleteCustomGroup(g: { display_name: string; routes: ModelRoute[] }) {
   await ElMessageBox.confirm(`Delete the whole custom route "${g.display_name}"? This removes all its ${g.routes.length} mapping(s).`, 'Delete custom route', { type: 'warning' })
   try {
-    const owned = isUser.value ? g.routes.filter((r) => canManage(r)) : g.routes
-    if (isUser.value && !owned.length) { ElMessage.warning('You can only delete routes on your own channels'); return }
-    for (const r of owned) await apiRemove(r.id)
+    for (const r of g.routes) await apiRemove(r.id)
     ElMessage.success('Deleted')
     load()
   } catch (e: any) { ElMessage.error(e?.response?.data?.error || 'Delete failed') }
@@ -219,32 +188,20 @@ async function deleteCustomGroup(g: { display_name: string; routes: ModelRoute[]
 async function load() {
   loading.value = true
   try {
-    if (isUser.value) {
-      const [rs, chs] = await Promise.all([portalApi.routes(), portalApi.channels()])
-      list.value = rs.map(toModelRoute)
-      channels.value = chs.map((c: UserChannel) => ({
-        id: c.id, user_id: c.user_id, name: c.name, base_url: c.base_url, adapter: c.adapter,
-        priority: c.priority, weight: c.weight, timeout_ms: c.timeout_ms || 60000, enabled: c.enabled,
-        health_state: c.health_state, extra_headers: c.extra_headers || '{}', note: c.note, created_at: 0, updated_at: 0,
-      }))
-      myRouteIDs.value = new Set(rs.filter((r) => r.is_mine).map((r) => r.id))
-      myChannelIDs.value = new Set(chs.filter((c) => c.is_mine).map((c) => c.id))
-    } else {
-      const [rs, chs] = await Promise.all([modelRoutesApi.list(), channelsApi.list()])
-      list.value = rs
-      channels.value = chs
-    }
+    const [rs, chs] = await Promise.all([modelRoutesApi.list(), channelsApi.list()])
+    list.value = rs
+    channels.value = chs
   } finally { loading.value = false }
 }
 
 async function apiCreate(d: any) {
-  return isUser.value ? portalApi.createRoute(d) : modelRoutesApi.create(d)
+  return modelRoutesApi.create(d)
 }
 async function apiUpdate(id: number, d: any) {
-  return isUser.value ? portalApi.updateRoute(id, d) : modelRoutesApi.update(id, d)
+  return modelRoutesApi.update(id, d)
 }
 async function apiRemove(id: number) {
-  return isUser.value ? portalApi.removeRoute(id) : modelRoutesApi.remove(id)
+  return modelRoutesApi.remove(id)
 }
 
 function onRowClick(row: Group) {
@@ -297,161 +254,140 @@ onMounted(load)
 
 <template>
   <div>
-    <!-- 上下两段：Synced Models 固定 62% 视口高度，Custom Routes 吃满剩余空间 -->
+    <!-- Tab 切换：Synced Routes / Custom Routes -->
     <div class="routes-page">
-    <section class="routes-synced">
-    <!-- 自动同步的模型路由 -->
-    <el-card shadow="never" class="route-card">
-      <template #header>
-        <div class="head">
-          <span>Synced Models</span>
-          <div>
-            <el-input v-model="search" placeholder="Search model / channel / upstream model" clearable style="width: 260px" class="mr" />
-            <el-radio-group v-model="statusFilter" size="small" class="mr">
-              <el-radio-button value="all">All</el-radio-button>
-              <el-radio-button value="active">Active</el-radio-button>
-              <el-radio-button value="inactive">Inactive</el-radio-button>
-            </el-radio-group>
-          </div>
-        </div>
-      </template>
+      <el-card shadow="never" class="route-card">
+        <el-tabs v-model="activeTab" class="route-tabs">
+          <el-tab-pane label="Synced Routes" name="synced">
+            <div class="tab-toolbar">
+              <el-input v-model="search" placeholder="Search model / channel / upstream model" clearable style="width: 260px" class="mr" />
+              <el-radio-group v-model="statusFilter" size="small">
+                <el-radio-button value="all">All</el-radio-button>
+                <el-radio-button value="active">Active</el-radio-button>
+                <el-radio-button value="inactive">Inactive</el-radio-button>
+              </el-radio-group>
+            </div>
 
-      <div class="vendor-bar">
-        <span class="vendor-label">Vendor</span>
-        <el-check-tag :checked="vendor === 'all'" @change="vendor = 'all'">All</el-check-tag>
-        <el-check-tag v-for="v in vendors" :key="v.name" :checked="vendor === v.name" @change="vendor = v.name">
-          {{ v.name }}<span class="vendor-count">{{ v.count }}</span>
-        </el-check-tag>
-      </div>
-
-      <div class="table-wrap">
-      <el-table
-        v-loading="loading"
-        :data="paged"
-        size="small"
-        height="100%"
-        row-key="display_name"
-        :expand-row-keys="expandedKeys"
-        default-sort="{ prop: 'display_name', order: 'ascending' }"
-        @row-click="onRowClick"
-      >
-        <el-table-column type="expand">
-          <template #default="{ row }">
-            <el-table :data="row.routes" size="small" class="inner-table" @row-click.stop>
-              <el-table-column prop="channel_name" label="Channel" min-width="160" />
-              <el-table-column prop="upstream_model" label="Upstream Model" min-width="160" show-overflow-tooltip />
-              <el-table-column prop="priority" label="Priority" width="90" />
-              <el-table-column prop="weight" label="Weight" width="80" />
-              <el-table-column label="Enabled" width="130">
-                <template #default="{ row: r }">
-                  <el-tooltip :content="r.channel_enabled ? (r.enabled ? 'Active' : 'Route disabled') : 'Channel is disabled — route inactive'">
-                    <el-tag :type="r.effective_enabled ? 'success' : 'info'" size="small">
-                      {{ r.effective_enabled ? 'Active' : 'Inactive' }}
-                    </el-tag>
-                  </el-tooltip>
-                </template>
-              </el-table-column>
-              <el-table-column label="Actions" width="130">
-                <template #default="{ row: r }">
-                  <template v-if="canManage(r)">
-                    <el-button link type="primary" size="small" @click.stop="openEdit(r)">Edit</el-button>
-                    <el-button link type="danger" size="small" @click.stop="remove(r)">Delete</el-button>
-                  </template>
-                </template>
-              </el-table-column>
-            </el-table>
-          </template>
-        </el-table-column>
-
-        <el-table-column prop="display_name" label="Model Name" min-width="220" sortable show-overflow-tooltip />
-        <el-table-column label="Channels" width="130">
-          <template #default="{ row }">
-            <el-tag :type="row.count > 1 ? 'warning' : 'info'" size="small">{{ row.count }} channel(s)</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="defaultChannel" label="Primary" min-width="140" show-overflow-tooltip />
-        <el-table-column label="Status" width="130">
-          <template #default="{ row }">
-            <el-tag :type="row.enabledCount > 0 ? 'success' : 'danger'" size="small">
-              {{ row.enabledCount > 0 ? `Active ${row.enabledCount}/${row.count}` : 'All inactive' }}
-            </el-tag>
-          </template>
-        </el-table-column>
-      </el-table>
-      </div>
-
-      <el-alert v-if="!filtered.length && !loading" class="mt" title="No matching routes." type="info" :closable="false" />
-      <el-alert v-if="statusFilter === 'inactive' && filtered.length && !loading" class="mt" title="No active channel; enable the channel or route." type="warning" :closable="false" />
-      <div v-if="filtered.length" class="pager">
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :page-sizes="[20, 50, 100]"
-          :total="filtered.length"
-          layout="total, sizes, prev, pager, next"
-          size="small"
-          background
-        />
-      </div>
-    </el-card>
-    </section>
-
-    <section class="routes-custom">
-    <!-- 自定义路由分组（一个名字挂多个渠道×上游） -->
-    <el-card shadow="never" class="route-card">
-      <template #header>
-        <div class="head">
-          <span>Custom Routes</span>
-          <el-button type="primary" size="small" :disabled="isUser && !channelOptions.length" @click="openCustomCreate">New Custom Route</el-button>
-        </div>
-      </template>
-      <div class="table-wrap">
-      <el-table v-loading="loading" :data="customGroups" size="small" row-key="display_name" height="100%">
-            <el-table-column type="expand">
-              <template #default="{ row }">
-                <el-table :data="row.routes" size="small" class="inner-table">
-                  <el-table-column prop="channel_name" label="Channel" min-width="140" />
-                  <el-table-column prop="upstream_model" label="Upstream Model" min-width="150" show-overflow-tooltip />
-                  <el-table-column prop="priority" label="Priority" width="80" />
-                  <el-table-column prop="weight" label="Weight" width="70" />
-                  <el-table-column label="Enabled" width="90">
-                    <template #default="{ row: r }">
-                      <el-tag :type="r.effective_enabled ? 'success' : 'info'" size="small">{{ r.effective_enabled ? 'Active' : 'Inactive' }}</el-tag>
-                    </template>
-                  </el-table-column>
-                  <el-table-column label="Actions" width="110">
-                    <template #default="{ row: r }">
-                      <el-button v-if="canManage(r)" link type="danger" size="small" @click="deleteCustomMapping(r)">Delete</el-button>
+            <div class="table-wrap">
+              <el-table
+                v-loading="loading"
+                :data="paged"
+                size="small"
+                height="100%"
+                row-key="display_name"
+                :expand-row-keys="expandedKeys"
+                default-sort="{ prop: 'display_name', order: 'ascending' }"
+                @row-click="onRowClick"
+              >
+                <el-table-column type="expand">
+                  <template #default="{ row }">
+                    <el-table :data="row.routes" size="small" class="inner-table" @row-click.stop>
+                      <el-table-column prop="channel_name" label="Channel" min-width="160" />
+                      <el-table-column prop="upstream_model" label="Upstream Model" min-width="160" show-overflow-tooltip />
+                      <el-table-column prop="priority" label="Priority" width="90" />
+                      <el-table-column prop="weight" label="Weight" width="80" />
+                      <el-table-column label="Enabled" width="130">
+                        <template #default="{ row: r }">
+                          <el-tooltip :content="r.channel_enabled ? (r.enabled ? 'Active' : 'Route disabled') : 'Channel is disabled — route inactive'">
+                            <el-tag :type="r.effective_enabled ? 'success' : 'info'" size="small">
+                              {{ r.effective_enabled ? 'Active' : 'Inactive' }}
+                            </el-tag>
+                          </el-tooltip>
                         </template>
-                  </el-table-column>
-                </el-table>
-              </template>
-            </el-table-column>
-            <el-table-column prop="display_name" label="External name" min-width="160" />
-            <el-table-column label="Mappings / Active" width="150">
-              <template #default="{ row }">
-                <el-tag :type="row.enabledCount > 0 ? 'success' : 'danger'" size="small">{{ row.enabledCount }}/{{ row.count }} active</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="Default upstream" min-width="170" show-overflow-tooltip>
-              <template #default="{ row }">
-                {{ row.routes[0]?.channel_name }} → {{ row.routes[0]?.upstream_model }}
-              </template>
-            </el-table-column>
-            <el-table-column label="Actions" width="150" fixed="right">
-              <template #default="{ row }">
-                <template v-if="!isUser || row.routes.some((r: ModelRoute) => canManage(r))">
-                  <el-button link type="primary" size="small" @click="openCustomEdit(row)">Edit</el-button>
-                  <el-button link type="danger" size="small" @click="deleteCustomGroup(row)">Delete Group</el-button>
-                </template>
-              </template>
-            </el-table-column>
-      </el-table>
-      </div>
-      <el-alert v-if="!customGroups.length && !loading" class="mt" title="No custom routes yet." type="info" :closable="false" />
-      <p class="tip-line">Upstreams are tried by priority/weight; unavailable ones are skipped.</p>
-    </el-card>
-    </section>
+                      </el-table-column>
+                      <el-table-column label="Actions" width="130">
+                        <template #default="{ row: r }">
+                          <el-button link type="primary" size="small" @click.stop="openEdit(r)">Edit</el-button>
+                          <el-button link type="danger" size="small" @click.stop="remove(r)">Delete</el-button>
+                        </template>
+                      </el-table-column>
+                    </el-table>
+                  </template>
+                </el-table-column>
+
+                <el-table-column prop="display_name" label="Model Name" min-width="220" sortable show-overflow-tooltip />
+                <el-table-column label="Channels" width="130">
+                  <template #default="{ row }">
+                    <el-tag :type="row.count > 1 ? 'warning' : 'info'" size="small">{{ row.count }} channel(s)</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="defaultChannel" label="Primary" min-width="140" show-overflow-tooltip />
+                <el-table-column label="Status" width="130">
+                  <template #default="{ row }">
+                    <el-tag :type="row.enabledCount > 0 ? 'success' : 'danger'" size="small">
+                      {{ row.enabledCount > 0 ? `Active ${row.enabledCount}/${row.count}` : 'All inactive' }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </div>
+
+            <el-alert v-if="!filtered.length && !loading" class="mt" title="No matching routes." type="info" :closable="false" />
+            <el-alert v-if="statusFilter === 'inactive' && filtered.length && !loading" class="mt" title="No active channel; enable the channel or route." type="warning" :closable="false" />
+            <div v-if="filtered.length" class="pager">
+              <el-pagination
+                v-model:current-page="page"
+                v-model:page-size="pageSize"
+                :page-sizes="[20, 50, 100]"
+                :total="filtered.length"
+                layout="total, sizes, prev, pager, next"
+                size="small"
+                background
+              />
+            </div>
+          </el-tab-pane>
+
+          <el-tab-pane label="Custom Routes" name="custom">
+            <div class="tab-toolbar end">
+              <el-button type="primary" size="small" :disabled="!channelOptions.length" @click="openCustomCreate">New Custom Route</el-button>
+            </div>
+
+            <div class="table-wrap">
+              <el-table v-loading="loading" :data="customGroups" size="small" row-key="display_name" height="100%">
+                <el-table-column type="expand">
+                  <template #default="{ row }">
+                    <el-table :data="row.routes" size="small" class="inner-table">
+                      <el-table-column prop="channel_name" label="Channel" min-width="140" />
+                      <el-table-column prop="upstream_model" label="Upstream Model" min-width="150" show-overflow-tooltip />
+                      <el-table-column prop="priority" label="Priority" width="80" />
+                      <el-table-column prop="weight" label="Weight" width="70" />
+                      <el-table-column label="Enabled" width="90">
+                        <template #default="{ row: r }">
+                          <el-tag :type="r.effective_enabled ? 'success' : 'info'" size="small">{{ r.effective_enabled ? 'Active' : 'Inactive' }}</el-tag>
+                        </template>
+                      </el-table-column>
+                      <el-table-column label="Actions" width="110">
+                        <template #default="{ row: r }">
+                          <el-button link type="danger" size="small" @click="deleteCustomMapping(r)">Delete</el-button>
+                        </template>
+                      </el-table-column>
+                    </el-table>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="display_name" label="External name" min-width="160" />
+                <el-table-column label="Mappings / Active" width="150">
+                  <template #default="{ row }">
+                    <el-tag :type="row.enabledCount > 0 ? 'success' : 'danger'" size="small">{{ row.enabledCount }}/{{ row.count }} active</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column label="Default upstream" min-width="170" show-overflow-tooltip>
+                  <template #default="{ row }">
+                    {{ row.routes[0]?.channel_name }} → {{ row.routes[0]?.upstream_model }}
+                  </template>
+                </el-table-column>
+                <el-table-column label="Actions" width="150" fixed="right">
+                  <template #default="{ row }">
+                    <el-button link type="primary" size="small" @click="openCustomEdit(row)">Edit</el-button>
+                    <el-button link type="danger" size="small" @click="deleteCustomGroup(row)">Delete Group</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </div>
+            <el-alert v-if="!customGroups.length && !loading" class="mt" title="No custom routes yet." type="info" :closable="false" />
+            <p class="tip-line">Upstreams are tried by priority/weight; unavailable ones are skipped.</p>
+          </el-tab-pane>
+        </el-tabs>
+      </el-card>
     </div>
 
     <!-- 自定义路由：新增/编辑 -->
@@ -534,27 +470,26 @@ onMounted(load)
 
 <style scoped>
 /* 视口锁定：视口减去顶栏(32px)与 .main 上下内边距(2×16px) = 64px */
-.routes-page { display: flex; flex-direction: column; gap: 12px; height: calc(100vh - 64px); min-height: 560px; }
-/* Synced Models 固定 62%，Custom Routes 吃剩余空间 */
-.routes-synced { flex: 0 0 62%; min-height: 0; display: flex; flex-direction: column; }
-.routes-custom { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.routes-page { display: flex; flex-direction: column; height: calc(100vh - 64px); min-height: 560px; }
 .route-card { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.route-card :deep(.el-card__body) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.route-card :deep(.el-card__body) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0 12px 10px; }
+.route-tabs { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.route-tabs :deep(.el-tabs__header) { margin: 0 0 10px; flex-shrink: 0; }
+.route-tabs :deep(.el-tabs__content) { flex: 1 1 auto; min-height: 0; }
+.route-tabs :deep(.el-tab-pane) { height: 100%; display: flex; flex-direction: column; }
 /* 表格撑满卡片剩余空间并内部滚动；工具栏/提示/分页保持固定高度 */
 .table-wrap { flex: 1 1 auto; min-height: 0; overflow: hidden; }
-.vendor-bar, .routes-synced .el-alert, .routes-synced .pager,
-.routes-custom .el-alert, .routes-custom .tip-line { flex-shrink: 0; }
-/* 窄屏：取消视口锁定，两表各 40vh，避免被压成 0 */
+.tab-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; flex-shrink: 0; }
+.tab-toolbar.end { justify-content: flex-end; }
+
+.route-tabs .el-alert, .route-tabs .pager,
+.route-tabs .tip-line { flex-shrink: 0; }
+/* 窄屏：取消视口锁定，表格固定高度 */
 @media (max-width: 900px) {
   .routes-page { height: auto; min-height: 0; }
-  .routes-synced, .routes-custom { flex: 0 0 auto; }
-  .table-wrap { flex: 0 0 auto; height: 40vh; overflow: visible; }
+  .table-wrap { flex: 0 0 auto; height: 50vh; overflow: visible; }
 }
 .head { display: flex; justify-content: space-between; align-items: center; }
-.vendor-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 10px; }
-.vendor-bar :deep(.el-check-tag) { font-size: 10.5px; padding: 2px 7px; line-height: 18px; }
-.vendor-label { font-size: 10.5px; color: var(--ll-muted); margin-right: 2px; }
-.vendor-count { margin-left: 4px; font-size: 9.5px; opacity: .7; }
 .mr { margin-right: 8px; }
 .mt { margin-top: 8px; }
 .tip { font-size: 11.5px; color: var(--ll-muted); margin-left: 8px; }

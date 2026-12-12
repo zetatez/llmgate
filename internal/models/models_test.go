@@ -33,14 +33,14 @@ func TestJSONTags(t *testing.T) {
 		t.Fatalf("route json roundtrip mismatch: %+v", back)
 	}
 
-	u := User{ID: 3, TokenHash: "h", TokenEnc: "e"}
-	ub, _ := json.Marshal(u)
+	gt := GatewayToken{ID: 3, TokenHash: "h", TokenEnc: "e"}
+	tb, _ := json.Marshal(gt)
 	var seen map[string]any
-	_ = json.Unmarshal(ub, &seen)
+	_ = json.Unmarshal(tb, &seen)
 	if _, ok := seen["token_hash"]; ok {
-		t.Fatalf("token_hash must not be serialized: %s", ub)
+		t.Fatalf("token_hash must not be serialized: %s", tb)
 	}
 	if _, ok := seen["token_enc"]; ok {
-		t.Fatalf("token_enc must not be serialized: %s", ub)
+		t.Fatalf("token_enc must not be serialized: %s", tb)
 	}
 }

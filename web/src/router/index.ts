@@ -15,33 +15,12 @@ const router = createRouter({
       redirect: '/dashboard',
       meta: { area: 'admin' },
       children: [
-        { path: 'dashboard', name: 'dashboard', component: () => import('../views/DashboardView.vue'), props: { scope: 'admin' }, meta: { title: 'Overview', area: 'admin' } },
+        { path: 'dashboard', name: 'dashboard', component: () => import('../views/DashboardView.vue'), meta: { title: 'Overview', area: 'admin' } },
         { path: 'channels', name: 'channels', component: () => import('../views/ChannelsView.vue'), meta: { title: 'Channels', area: 'admin' } },
         { path: 'model-routes', name: 'model-routes', component: () => import('../views/ModelRoutesView.vue'), meta: { title: 'Routes', area: 'admin' } },
-        // Users / Members / Billing 合并为一个页面；旧路径重定向保留
-        { path: 'users', name: 'users', component: () => import('../views/UsersView.vue'), props: { scope: 'admin' }, meta: { title: 'Users', area: 'admin' } },
-        { path: 'members', name: 'members', redirect: '/users' },
-        { path: 'usage', name: 'usage', redirect: '/users' },
+        { path: 'tokens', name: 'tokens', component: () => import('../views/TokensView.vue'), meta: { title: 'API KEY', area: 'admin' } },
         { path: 'logs', name: 'logs', component: () => import('../views/LogsView.vue'), meta: { title: 'Logs', area: 'admin' } },
         { path: 'settings', name: 'settings', component: () => import('../views/SettingsView.vue'), meta: { title: 'Settings', area: 'admin' } },
-      ],
-    },
-    {
-      path: '/user',
-      component: () => import('../layouts/UserLayout.vue'),
-      redirect: '/user/overview',
-      meta: { area: 'user' },
-      children: [
-        { path: 'overview', name: 'user-overview', component: () => import('../views/DashboardView.vue'), props: { scope: 'user' }, meta: { title: 'Overview', area: 'user' } },
-        { path: 'channels', name: 'user-channels', component: () => import('../views/ChannelsView.vue'), props: { scope: 'user' }, meta: { title: 'Channels', area: 'user' } },
-        { path: 'routes', name: 'user-routes', component: () => import('../views/ModelRoutesView.vue'), props: { scope: 'user' }, meta: { title: 'Routes', area: 'user' } },
-        { path: 'keys', redirect: '/user/channels' },
-        // 成员 / 账单 / 本人账号合并到 Billing 页；旧路径重定向保留
-        { path: 'account', name: 'user-account', redirect: '/user/billing' },
-        { path: 'tokens', redirect: '/user/billing' },
-        { path: 'members', name: 'user-members', redirect: '/user/billing' },
-        { path: 'billing', name: 'user-billing', component: () => import('../views/UsersView.vue'), props: { scope: 'user' }, meta: { title: 'Billing', area: 'user' } },
-        { path: 'logs', name: 'user-logs', component: () => import('../views/LogsView.vue'), props: { scope: 'user' }, meta: { title: 'Logs', area: 'user' } },
       ],
     },
   ],
@@ -50,20 +29,15 @@ const router = createRouter({
 // 会话为 httpOnly Cookie，前端无法同步读取，故用一次 /api/session 请求判定身份。
 router.beforeEach(async (to) => {
   const isAdminArea = to.matched.some((r) => r.meta.area === 'admin')
-  const isUserArea = to.matched.some((r) => r.meta.area === 'user')
 
   if (to.name === 'login') {
     const { role } = await getSession()
     if (role === 'admin') return { name: 'dashboard' }
-    if (role === 'user') return { name: 'user-overview' }
     return true
   }
-  const { role } = await getSession()
   if (isAdminArea) {
+    const { role } = await getSession()
     return role === 'admin' ? true : { name: 'login', query: { redirect: to.fullPath } }
-  }
-  if (isUserArea) {
-    return role === 'user' ? true : { name: 'login', query: { redirect: to.fullPath } }
   }
   return true
 })

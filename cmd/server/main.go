@@ -69,8 +69,6 @@ func main() {
 	if err != nil {
 		log.Fatalf("init app: %v", err)
 	}
-	// 历史账号兜底：所有用户默认拥有一个消费 API_KEY
-	backfillUserTokens(a)
 	apiv1.SetSessionTTL(cfg.SessionTTLHours * 3600)
 	log.Printf("session ttl: %d hours", cfg.SessionTTLHours)
 
@@ -124,7 +122,6 @@ func main() {
 	})
 
 	apiv1.Register(r.Group("/api/admin"), a, modelPuller.SyncNow, pen)
-	apiv1.RegisterUserPortalWithSync(r.Group("/api/user"), a, modelPuller.SyncNow, pen)
 	r.GET("/api/session", apiv1.SessionProbe(a))
 	gateway.Register(r.Group(cfg.GatewayPrefix+"v1"), a, logBus, pen, gatewayRateLimiter(a))
 
@@ -190,35 +187,6 @@ func shutdownGraceSec() int {
 		}
 	}
 	return n
-}
-
-// backfillUserTokens 为缺少消费 API_KEY 的历史账号补齐令牌（幂等）。
-// 只创建一次；明文不落日志，管理员可在用户列表中查看/轮换。
-func backfillUserTokens(a *app.App) {
-	users, err := store.ListUsers(a.DB)
-	if err != nil {
-		log.Printf("warn: backfill user tokens: %v", err)
-		return
-	}
-	n := 0
-	for _, u := range users {
-		if u.TokenEnc != "" {
-			continue
-		}
-		plain, enc, err := a.NewGatewayToken()
-		if err != nil {
-			log.Printf("warn: generate token for user %d: %v", u.ID, err)
-			continue
-		}
-		if err := store.SetUserToken(a.DB, u.ID, app.HashToken(plain), enc, 0); err != nil {
-			log.Printf("warn: save token for user %d: %v", u.ID, err)
-			continue
-		}
-		n++
-	}
-	if n > 0 {
-		log.Printf("backfilled API_KEY for %d user(s)", n)
-	}
 }
 
 // applyPenaltyTuning 用 settings 里的熔断参数覆盖共享 Penalizer 的默认值。

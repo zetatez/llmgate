@@ -291,6 +291,10 @@ func (p *Puller) tick() map[string]any {
 			log.Printf("puller: channel %q: 新建 %d 路由, 清理 %d 陈旧路由", ch.Name, res.Created, res.Removed)
 		}
 	}
+	// 拉取可能新增/删除了路由，使网关候选缓存立即失效（无需等 TTL）。
+	if created > 0 || removed > 0 {
+		a.InvalidateRouteCache()
+	}
 	// 记录最近一次执行结果（供后台展示）
 	last := map[string]any{
 		"at":      time.Now().Unix(),

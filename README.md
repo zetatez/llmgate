@@ -1,43 +1,37 @@
-# LLMGate
+# LLMGATE
 
-A multi-user, OpenAI-compatible gateway that routes each user's traffic through the upstream API keys they contributed. Go + SQLite, single container, embedded admin UI.
+A single-user (admin-only), OpenAI-compatible gateway that routes all traffic through a shared pool of upstream API keys. Go + SQLite, single container, embedded admin UI.
 
 ```mermaid
 flowchart LR
-    CLI(["Client · user A"])
-    CLI2(["Client · user B"])
+    CLI(["Client"])
 
     subgraph GW["llmgate"]
         direction LR
-        A(["auth"]) --> Q(["ledger"]) --> R(["routing"]) --> F(["failover"])
+        A(["auth"]) --> R(["routing"]) --> F(["failover"])
     end
 
     CLI -- "OpenAI · SSE" --> A
-    CLI2 -- "OpenAI · SSE" --> A
-    R -- "user A's keys" --> P1[("Plan A · own key pool")]
-    F -- "user B's keys" --> P2[("Plan B · own key pool")]
-    F -. "fallback" .-> P3[("other plans")]
+    R -- "shared key pool" --> P1[("channel A")]
+    F -. "fallback" .-> P2[("channel B")]
 
     style CLI fill:#fff7ed,stroke:#ea580c,stroke-width:2px
-    style CLI2 fill:#fff7ed,stroke:#ea580c,stroke-width:2px
     style A fill:#e0f2fe,stroke:#0284c7
-    style Q fill:#e0f2fe,stroke:#0284c7
     style R fill:#e0f2fe,stroke:#0284c7
     style F fill:#e0f2fe,stroke:#0284c7
     style P1 fill:#f0fdf4,stroke:#16a34a
     style P2 fill:#f0fdf4,stroke:#16a34a
-    style P3 fill:#f0fdf4,stroke:#16a34a
 ```
 
 ## Features
 
-- Multi-user: the admin creates accounts; users sign in with username and password and manage only their own data.
-- Bring your own key (BYOK): users record their own upstream API keys into admin-defined channels. Every key is tagged with its owner, is visible only to that owner, and is used only for that owner's requests. A key may be a plain value (`sk-...`) or an `AK:SK` pair; owners (and admins) can copy the full key, the AK, or the SK separately from the key list.
-- Per-user gateway tokens: users issue and revoke multiple `sk-` tokens for their own consumption; each token resolves to its owner.
+- Single-user: only the admin signs in (admin token); there is no user portal or account system.
+- Shared upstream key pool: admins record API keys per channel. A key may be a plain value (`sk-...`) or an `AK:SK` pair; the admin can copy the full key, the AK, or the SK separately from the key list.
+- Global gateway tokens: admins maintain multiple `sk-` tokens for different clients; all tokens grant access to the whole gateway.
 - Channel key pools with priority / weight based routing; downstream switch on rate limit, quota exhaustion, or upstream error.
 - Circuit breaker keyed to a consecutive-failure threshold (default 6 failures in 30s) with exponential backoff, cleared automatically after a successful probe.
-- Per-user call ledger; API keys and gateway tokens stored AES-256-GCM encrypted; disabling a channel deactivates all of its keys and routes.
-- Billing records calls, upload tokens, and download tokens per user and per model; admin UI covering channels, routes, users, logs, and settings.
+- API keys and gateway tokens stored AES-256-GCM encrypted; disabling a channel deactivates all of its keys and routes.
+- The admin UI covers channels, routes, gateway tokens, request logs, and settings. Request logs keep token usage per request for observability only (no billing).
 
 ## Deploy
 
@@ -46,7 +40,7 @@ cp .env.example .env           # set LGM_ADMIN_TOKEN
 docker compose up -d --build   # open http://localhost:3210
 ```
 
-Setup: sign in with the admin token, create a channel and (optionally) test it, then create user accounts under **Users**. A user then signs in with their username and password, adds their own API keys under **My API Keys**, and issues a gateway token under **My Tokens**.
+Setup: sign in with the admin token, create a channel with its upstream API keys and (optionally) test it, then create one or more gateway tokens under **API KEY** for your clients.
 
 ```bash
 curl http://localhost:3210/v1/chat/completions \
@@ -115,7 +109,7 @@ Without `aggregate=1` the gateway is a pure pass-through.
 For TTS upstreams that return PCM inside JSON (qwen/grok style), the gateway unwraps and
 wraps PCM as WAV; pass `"response_format":"pcm"` to receive raw PCM instead.
 
-Billing only records call counts and upload/download token volumes per user and model:
+Request logs only record token usage per request for observability (no billing):
 
 - transcription: upstream `usage` tokens when returned, otherwise WAV duration × 1000 tokens/s;
 - Deepgram pre-recorded: upstream `metadata.duration`, otherwise WAV header duration × 1000 tokens/s;

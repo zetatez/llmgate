@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"llmgate/internal/models"
@@ -19,7 +20,7 @@ type Bus struct {
 	db      *sql.DB
 	stop    chan struct{}
 	wg      sync.WaitGroup
-	dropped int64
+	dropped atomic.Int64
 }
 
 // New 创建日志总线并启动后台协程。
@@ -38,9 +39,9 @@ func (b *Bus) Write(l *models.RequestLog) {
 	select {
 	case b.ch <- l:
 	default:
-		b.dropped++
-		if b.dropped%100 == 1 {
-			log.Printf("logbus: buffer full, dropped=%d", b.dropped)
+		n := b.dropped.Add(1)
+		if n%100 == 1 {
+			log.Printf("logbus: buffer full, dropped=%d", n)
 		}
 	}
 }

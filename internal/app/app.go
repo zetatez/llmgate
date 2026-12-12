@@ -10,7 +10,6 @@ import (
 	"fmt"
 
 	"llmgate/internal/config"
-	"llmgate/internal/models"
 	"llmgate/internal/secret"
 	"llmgate/internal/store"
 )
@@ -20,6 +19,11 @@ type App struct {
 	Cfg    *config.Config
 	DB     *sql.DB
 	Secret *secret.Manager
+
+	// tokenCache 缓存网关令牌鉴权结果，避免每个转发请求都查库。
+	tokenCache gatewayTokenCache
+	// routeCache 缓存模型候选与渠道 Key，避免每个转发请求都查库。
+	routeCache ttlCache
 }
 
 // New 创建 App。管理令牌策略：
@@ -127,30 +131,19 @@ func (a *App) GetSetting(key string) (string, error) {
 }
 
 // FirstEnabledKey 返回渠道第一个启用 Key 的明文（连通性测试/拉取模型/探活共用）。
-// 优先全局 Key（user_id=0，管理员录入），避免后台任务占用用户录入的私有付费 Key；
-// 无全局 Key 时回退到任意启用 Key，保持功能可用。
 func (a *App) FirstEnabledKey(channelID int64) (string, error) {
 	keys, err := store.ListChannelKeys(a.DB, channelID)
 	if err != nil {
 		return "", err
 	}
-	pick := func(globalOnly bool) (string, bool) {
-		for _, k := range keys {
-			if k.Enabled != 1 || (globalOnly && k.UserID != 0) {
-				continue
-			}
-			plain, err := a.Secret.Decrypt(k.APIKeyEnc)
-			if err == nil && plain != "" {
-				return plain, true
-			}
+	for _, k := range keys {
+		if k.Enabled != 1 {
+			continue
 		}
-		return "", false
-	}
-	if plain, ok := pick(true); ok {
-		return plain, nil
-	}
-	if plain, ok := pick(false); ok {
-		return plain, nil
+		plain, err := a.Secret.Decrypt(k.APIKeyEnc)
+		if err == nil && plain != "" {
+			return plain, nil
+		}
 	}
 	return "", errors.New("channel has no enabled key")
 }
@@ -182,11 +175,11 @@ func (a *App) KeyTail(enc string) string {
 }
 
 // TokenTail 返回用户令牌明文末 4 位（界面临辨认），无密文返回空串。
-func (a *App) TokenTail(u *models.User) string {
-	if u == nil || u.TokenEnc == "" {
+func (a *App) TokenTail(enc string) string {
+	if enc == "" {
 		return ""
 	}
-	plain, err := a.Secret.Decrypt(u.TokenEnc)
+	plain, err := a.Secret.Decrypt(enc)
 	if err != nil || plain == "" {
 		return ""
 	}

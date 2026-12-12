@@ -1,8 +1,7 @@
-import { adminApi, userApi } from './client'
+import { adminApi } from './client'
 import type {
-  AdminUserDetail, Channel, ChannelDayStat, ChannelKeyItem, DashboardPayload, MemberStat, ModelRoute,
-  ModelUsage, PortalUser, RequestLog, SettingItem, SettingValue, UsageModelPoint, UsagePoint, UsageSummary, User,
-  UserChannel, UserKey, UserModelUsage, UserRoute, UserToken,
+  Channel, ChannelDayStat, ChannelKeyItem, DashboardPayload, GatewayToken, ModelRoute,
+  ModelUsage, RequestLog, SettingItem, SettingValue, UsageModelPoint, UsagePoint, UsageSummary,
 } from './types'
 
 interface DataEnvelope<T> { data: T }
@@ -34,7 +33,7 @@ export const channelsApi = {
   keys: (id: number) => adminApi.get<DataEnvelope<ChannelKeyItem[]>>(`/channels/${id}/keys`).then(unwrap),
   addKeys: (id: number, keys: KeyEntry[]) =>
     adminApi.post<DataEnvelope<{ added: number }>>(`/channels/${id}/keys`, { keys }).then(unwrap),
-  updateKey: (keyId: number, d: { name?: string; source?: string; remark?: string; key?: string; ak?: string; sk?: string; enabled?: number; weight?: number; user_id?: number }) =>
+  updateKey: (keyId: number, d: { name?: string; source?: string; remark?: string; key?: string; ak?: string; sk?: string; enabled?: number; weight?: number }) =>
     adminApi.put<DataEnvelope<ChannelKeyItem>>(`/channels/keys/${keyId}`, d).then(unwrap),
   removeKey: (keyId: number) => adminApi.delete(`/channels/keys/${keyId}`),
 }
@@ -46,58 +45,15 @@ export const modelRoutesApi = {
   remove: (id: number) => adminApi.delete(`/model-routes/${id}`),
 }
 
-export const usersApi = {
-  list: () => adminApi.get<DataEnvelope<User[]>>('/users').then(unwrap),
-  overview: (id: number) => adminApi.get<DataEnvelope<AdminUserDetail>>(`/users/${id}/overview`).then(unwrap),
-  create: (d: { name?: string; remark?: string; username: string; password: string; debt_floor_calls?: number }) =>
-    adminApi.post<DataEnvelope<User>>('/users', d).then(unwrap),
-  update: (id: number, d: Partial<User> & { password?: string }) => adminApi.put<DataEnvelope<User>>(`/users/${id}`, d).then(unwrap),
-  remove: (id: number) => adminApi.delete(`/users/${id}`),
-  resetCalls: (id: number) => adminApi.post<DataEnvelope<User>>(`/users/${id}/calls/reset`, {}).then(unwrap),
-  token: (id: number) => adminApi.get<DataEnvelope<UserToken>>(`/users/${id}/token`).then(unwrap),
-  upsertToken: (id: number, d: { name?: string; expires_in_days?: number }) =>
-    adminApi.put<DataEnvelope<UserToken>>(`/users/${id}/token`, d).then(unwrap),
-  rotateToken: (id: number) => adminApi.post<DataEnvelope<UserToken>>(`/users/${id}/token/rotate`, {}).then(unwrap),
-}
-
-export const portalApi = {
-  me: () => userApi.get<DataEnvelope<PortalUser>>('/me').then(unwrap),
-  profile: () => userApi.get<DataEnvelope<User>>('/profile').then(unwrap),
-  channels: () => userApi.get<DataEnvelope<UserChannel[]>>('/channels').then(unwrap),
-  createChannel: (d: { name: string; base_url: string; adapter?: string; priority?: number; weight?: number; timeout_ms?: number; note?: string; enabled?: number; extra_headers?: Record<string, string>; keys?: Array<{ name?: string; source?: string; remark?: string; key: string }> }) =>
-    userApi.post<DataEnvelope<{ id: number }>>('/channels', d).then(unwrap),
-  updateChannel: (id: number, d: Partial<UserChannel> & { timeout_ms?: number; extra_headers?: Record<string, string> }) =>
-    userApi.put<DataEnvelope<{ id: number }>>(`/channels/${id}`, d).then(unwrap),
-  removeChannel: (id: number) => userApi.delete(`/channels/${id}`),
-  routes: () => userApi.get<DataEnvelope<UserRoute[]>>('/routes').then(unwrap),
-  createRoute: (d: { display_name: string; channel_id: number; upstream_model: string; priority?: number; weight?: number; enabled?: number }) =>
-    userApi.post<DataEnvelope<{ id: number }>>('/routes', d).then(unwrap),
-  updateRoute: (id: number, d: { display_name?: string; upstream_model?: string; priority?: number; weight?: number; enabled?: number }) =>
-    userApi.put<DataEnvelope<string>>(`/routes/${id}`, d).then(unwrap),
-  removeRoute: (id: number) => userApi.delete(`/routes/${id}`),
-  teamUsageByModel: (days: number) => userApi.get<DataEnvelope<UserModelUsage[]>>('/usage/by-user-model', { params: { days } }).then(unwrap),
-  keys: () => userApi.get<DataEnvelope<UserKey[]>>('/keys').then(unwrap),
-  addKeys: (channelId: number, keys: KeyEntry[]) =>
-    userApi.post<DataEnvelope<{ added: number }>>('/keys', { channel_id: channelId, keys }).then(unwrap),
-  updateKey: (keyId: number, d: { name?: string; source?: string; remark?: string; key?: string; ak?: string; sk?: string; enabled?: number; weight?: number }) =>
-    userApi.put<DataEnvelope<string>>(`/keys/${keyId}`, d).then(unwrap),
-  removeKey: (keyId: number) => userApi.delete(`/keys/${keyId}`),
-  testKey: (keyId: number) =>
-    userApi.post<DataEnvelope<{ ok: boolean; status?: number; error?: string; latency_ms?: number }>>(`/keys/${keyId}/test`, {}).then(unwrap),
-  keySecret: (keyId: number) =>
-    userApi.get<DataEnvelope<{ key: string; ak: string; sk: string }>>(`/keys/${keyId}/secret`).then(unwrap),
-  changePassword: (currentPassword: string, newPassword: string) =>
-    userApi.put<DataEnvelope<string>>('/password', { current_password: currentPassword, new_password: newPassword }).then(unwrap),
-  token: () => userApi.get<DataEnvelope<UserToken>>('/token').then(unwrap),
-  rotateToken: () => userApi.post<DataEnvelope<UserToken>>('/token/rotate', {}).then(unwrap),
-  logs: (params: { limit?: number; offset?: number; display_model?: string; status?: string } = {}) =>
-    userApi.get<DataEnvelope<RequestLog[]>>('/logs', { params }).then(unwrap),
-  logsCount: (params: { display_model?: string; status?: string } = {}) =>
-    userApi.get<DataEnvelope<number>>('/logs/count', { params }).then(unwrap),
-  dashboard: (days = 7) => userApi.get<DataEnvelope<DashboardPayload>>('/dashboard', { params: { days } }).then(unwrap),
-  members: () => userApi.get<DataEnvelope<MemberStat[]>>('/members').then(unwrap),
-  gatewayEndpoints: () => userApi.get<DataEnvelope<string[]>>('/gateway-endpoints').then(unwrap),
-  syncModels: () => userApi.post<DataEnvelope<SyncResult>>('/model-sync', {}).then(unwrap),
+export const tokensApi = {
+  list: () => adminApi.get<DataEnvelope<GatewayToken[]>>('/tokens').then(unwrap),
+  create: (d: { name?: string; expires_in_days?: number }) =>
+    adminApi.post<DataEnvelope<GatewayToken>>('/tokens', d).then(unwrap),
+  reveal: (id: number) => adminApi.get<DataEnvelope<GatewayToken>>(`/tokens/${id}/secret`).then(unwrap),
+  update: (id: number, d: { name?: string; enabled?: number; expires_in_days?: number }) =>
+    adminApi.put<DataEnvelope<GatewayToken>>(`/tokens/${id}`, d).then(unwrap),
+  rotate: (id: number) => adminApi.post<DataEnvelope<GatewayToken>>(`/tokens/${id}/rotate`, {}).then(unwrap),
+  remove: (id: number) => adminApi.delete(`/tokens/${id}`),
 }
 
 export const logsApi = {
@@ -107,12 +63,6 @@ export const logsApi = {
     adminApi.get<DataEnvelope<number>>('/logs/count', { params }).then(unwrap),
   dashboard: (days = 7) =>
     adminApi.get<DataEnvelope<DashboardPayload>>('/logs/usage/dashboard', { params: { days } }).then(unwrap),
-  usageByUserModel: (days: number) =>
-    adminApi.get<DataEnvelope<UserModelUsage[]>>('/logs/usage/by-user-model', { params: { days } }).then(unwrap),
-}
-
-export const membersApi = {
-  list: () => adminApi.get<DataEnvelope<MemberStat[]>>('/members').then(unwrap),
 }
 
 export const gatewayApi = {
@@ -130,4 +80,4 @@ export const syncApi = {
   now: () => adminApi.post<DataEnvelope<SyncResult>>('/model-sync').then(unwrap),
 }
 
-export type { AdminUserDetail, Channel, ChannelDayStat, ChannelKeyItem, DashboardPayload, MemberStat, ModelRoute, ModelUsage, PortalUser, RequestLog, SettingItem, SettingValue, UsageModelPoint, UsagePoint, UsageSummary, User, UserChannel, UserKey, UserModelUsage, UserRoute, UserToken }
+export type { Channel, ChannelDayStat, ChannelKeyItem, DashboardPayload, GatewayToken, ModelRoute, ModelUsage, RequestLog, SettingItem, SettingValue, UsageModelPoint, UsagePoint, UsageSummary }

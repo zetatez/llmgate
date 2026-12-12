@@ -44,6 +44,8 @@ func TestForwardChatProtocolUnsupported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// :memory: 的每个连接是独立库，固定单连接以免后台/异步写入落到另一个空库。
+	db.SetMaxOpenConns(1)
 	defer db.Close()
 	if err := store.Migrate(db); err != nil {
 		t.Fatal(err)

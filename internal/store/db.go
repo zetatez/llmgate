@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -28,9 +29,18 @@ func Open(path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
-	// 单写者场景下限制连接数，避免 SQLITE_BUSY 竞争
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
+	// WAL 模式下读可并发、写仍由 SQLite 自身串行化。保留多个连接，让管理端查询
+	// 与网关请求的读操作不必排队在同一条连接上（写冲突由 busy_timeout 兜底）。
+	//
+	// 例外：:memory: 数据库的每个连接都是独立实例，必须固定单连接，
+	// 否则建表/查询会落到不同连接而报 "no such table"。
+	if isMemoryDB(path) {
+		db.SetMaxOpenConns(1)
+		db.SetMaxIdleConns(1)
+	} else {
+		db.SetMaxOpenConns(8)
+		db.SetMaxIdleConns(8)
+	}
 	db.SetConnMaxLifetime(time.Hour)
 
 	if err := db.Ping(); err != nil {
@@ -38,4 +48,9 @@ func Open(path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("ping sqlite: %w", err)
 	}
 	return db, nil
+}
+
+// isMemoryDB 判断是否是 SQLite 内存数据库（每条连接独立，需固定单连接）。
+func isMemoryDB(path string) bool {
+	return path == ":memory:" || strings.Contains(path, "mode=memory")
 }

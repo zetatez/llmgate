@@ -10,11 +10,11 @@ import (
 
 // ---------------- 渠道（Channel） ----------------
 
-const channelCols = `id, user_id, name, base_url, adapter, priority, weight, timeout_ms, enabled, health_state, cooldown_until, extra_headers, note, created_at, updated_at`
+const channelCols = `id, name, base_url, adapter, priority, weight, timeout_ms, enabled, health_state, cooldown_until, extra_headers, note, created_at, updated_at`
 
 func scanChannel(row interface{ Scan(...any) error }) (*models.Channel, error) {
 	c := &models.Channel{}
-	err := row.Scan(&c.ID, &c.UserID, &c.Name, &c.BaseURL, &c.Adapter, &c.Priority, &c.Weight,
+	err := row.Scan(&c.ID, &c.Name, &c.BaseURL, &c.Adapter, &c.Priority, &c.Weight,
 		&c.TimeoutMS, &c.Enabled, &c.HealthState, &c.CooldownUntil, &c.ExtraHeaders, &c.Note, &c.CreatedAt, &c.UpdatedAt)
 	if err != nil {
 		return nil, err
@@ -25,11 +25,6 @@ func scanChannel(row interface{ Scan(...any) error }) (*models.Channel, error) {
 // ListChannels 返回全部渠道（优先级升序，同优先级按权重降序——权重大的排前面）。
 func ListChannels(db *sql.DB) ([]*models.Channel, error) {
 	return queryChannels(db, `SELECT `+channelCols+` FROM channels ORDER BY priority ASC, weight DESC, id ASC`)
-}
-
-// ListChannelsByUser 返回某用户拥有的渠道。
-func ListChannelsByUser(db *sql.DB, userID int64) ([]*models.Channel, error) {
-	return queryChannels(db, `SELECT `+channelCols+` FROM channels WHERE user_id=? ORDER BY priority ASC, weight DESC, id ASC`, userID)
 }
 
 func queryChannels(db *sql.DB, q string, args ...any) ([]*models.Channel, error) {
@@ -62,10 +57,10 @@ func GetChannel(db *sql.DB, id int64) (*models.Channel, error) {
 // CreateChannel 插入渠道并返回新 id。
 func CreateChannel(db *sql.DB, c *models.Channel) (int64, error) {
 	res, err := db.Exec(`
-		INSERT INTO channels (user_id, name, base_url, adapter, priority, weight, timeout_ms,
+		INSERT INTO channels (name, base_url, adapter, priority, weight, timeout_ms,
 			enabled, health_state, extra_headers, note, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		c.UserID, c.Name, c.BaseURL, c.Adapter, c.Priority, c.Weight, c.TimeoutMS,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.Name, c.BaseURL, c.Adapter, c.Priority, c.Weight, c.TimeoutMS,
 		c.Enabled, c.HealthState, c.ExtraHeaders, c.Note, models.Now(), models.Now())
 	if err != nil {
 		return 0, err
@@ -133,12 +128,11 @@ func ListCooldownChannels(db *sql.DB, dueAt int64) ([]*models.Channel, error) {
 
 // ---------------- 渠道 Key 池 ----------------
 
-const keyCols = `id, channel_id, user_id, name, source, remark, api_key_enc, ak_enc, secret_split, enabled, weight, last_used_at, created_at`
+const keyCols = `id, channel_id, name, source, remark, api_key_enc, ak_enc, secret_split, enabled, weight, last_used_at, created_at`
 
-// KeyInput 新增 Key 时的输入（调用方已加密）。UserID=0 表示管理员/全局 Key。
+// KeyInput 新增 Key 时的输入（调用方已加密）。
 // Encrypted 是 SK 密文；AKEncrypted 是可选的 AK 密文（空串 = 无 AK）。
 type KeyInput struct {
-	UserID      int64
 	Name        string
 	Source      string
 	Remark      string
@@ -148,7 +142,7 @@ type KeyInput struct {
 
 func scanKey(row interface{ Scan(...any) error }) (*models.ChannelKey, error) {
 	k := &models.ChannelKey{}
-	err := row.Scan(&k.ID, &k.ChannelID, &k.UserID, &k.Name, &k.Source, &k.Remark, &k.APIKeyEnc, &k.AKEnc, &k.SecretSplit, &k.Enabled, &k.Weight, &k.LastUsedAt, &k.CreatedAt)
+	err := row.Scan(&k.ID, &k.ChannelID, &k.Name, &k.Source, &k.Remark, &k.APIKeyEnc, &k.AKEnc, &k.SecretSplit, &k.Enabled, &k.Weight, &k.LastUsedAt, &k.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -158,16 +152,6 @@ func scanKey(row interface{ Scan(...any) error }) (*models.ChannelKey, error) {
 // ListChannelKeys 返回渠道下全部 Key（含名称，不含明文）。
 func ListChannelKeys(db *sql.DB, channelID int64) ([]*models.ChannelKey, error) {
 	return queryKeys(db, `SELECT `+keyCols+` FROM channel_keys WHERE channel_id=? ORDER BY id ASC`, channelID)
-}
-
-// ListChannelKeysByUser 返回渠道下属于某用户的 Key（网关路由按归属过滤）。
-func ListChannelKeysByUser(db *sql.DB, channelID, userID int64) ([]*models.ChannelKey, error) {
-	return queryKeys(db, `SELECT `+keyCols+` FROM channel_keys WHERE channel_id=? AND user_id=? ORDER BY id ASC`, channelID, userID)
-}
-
-// ListKeysByUser 返回某用户名下的全部 Key（跨渠道，用户端展示/管理）。
-func ListKeysByUser(db *sql.DB, userID int64) ([]*models.ChannelKey, error) {
-	return queryKeys(db, `SELECT `+keyCols+` FROM channel_keys WHERE user_id=? ORDER BY channel_id ASC, id ASC`, userID)
 }
 
 // ListChannelKeysLegacySecret 返回仍是旧版合并密文的 Key（secret_split=0）。
@@ -203,8 +187,8 @@ func AddChannelKeys(db *sql.DB, channelID int64, items []KeyInput) error {
 		return err
 	}
 	for _, it := range items {
-		if _, err := tx.Exec(`INSERT INTO channel_keys (channel_id, user_id, name, source, remark, api_key_enc, ak_enc, secret_split, enabled, weight, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, 1, ?)`,
-			channelID, it.UserID, it.Name, it.Source, it.Remark, it.Encrypted, it.AKEncrypted, models.Now()); err != nil {
+		if _, err := tx.Exec(`INSERT INTO channel_keys (channel_id, name, source, remark, api_key_enc, ak_enc, secret_split, enabled, weight, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, 1, 1, ?)`,
+			channelID, it.Name, it.Source, it.Remark, it.Encrypted, it.AKEncrypted, models.Now()); err != nil {
 			tx.Rollback()
 			return err
 		}
@@ -222,11 +206,10 @@ func GetChannelKey(db *sql.DB, id int64) (*models.ChannelKey, error) {
 	return k, err
 }
 
-// UpdateChannelKey 更新 Key 的名称、来源、备注、启用状态、权重与归属用户。
-// 注意：会一并写入 UserID，调用方须先读取完整记录再修改（局部结构体会把归属置 0）。
+// UpdateChannelKey 更新 Key 的名称、来源、备注、启用状态与权重。
 func UpdateChannelKey(db *sql.DB, k *models.ChannelKey) error {
-	res, err := db.Exec(`UPDATE channel_keys SET name=?, source=?, remark=?, enabled=?, weight=?, user_id=? WHERE id=?`,
-		k.Name, k.Source, k.Remark, k.Enabled, k.Weight, k.UserID, k.ID)
+	res, err := db.Exec(`UPDATE channel_keys SET name=?, source=?, remark=?, enabled=?, weight=? WHERE id=?`,
+		k.Name, k.Source, k.Remark, k.Enabled, k.Weight, k.ID)
 	if err != nil {
 		return err
 	}

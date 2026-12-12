@@ -2,39 +2,21 @@ package models
 
 import "time"
 
-// User 为平台用户账号：可登录（username/password_hash），并持有一个网关消费令牌。
-// 令牌直接存于本表（token_hash 鉴权 / token_enc 加密回显），一人一个。
-type User struct {
-	ID             int64  `json:"id"`
-	Name           string `json:"name"`
-	Remark         string `json:"remark"`
-	Username       string `json:"username"` // 登录名（空 = 未分配，不能登录）
-	PasswordHash   string `json:"-"`        // bcrypt 哈希，不对外
-	TokenHash      string `json:"-"`        // 消费令牌哈希（鉴权用）
-	TokenEnc       string `json:"-"`        // AES 加密的令牌（支持回显）
-	TokenExpiresAt int64  `json:"-"`        // 令牌过期时间（unix 秒），0 = 永不过期
-	TokenLastUsed  int64  `json:"-"`        // 令牌最近使用时间
-	Status         int    `json:"status"`   // 1 启用 / 0 禁用
-	// 共享池双向账本
-	CallsSpent     int64 `json:"calls_spent"`
-	CallsEarned    int64 `json:"calls_earned"`
-	InSpent        int64 `json:"in_spent"`
-	OutSpent       int64 `json:"out_spent"`
-	InServed       int64 `json:"in_served"`
-	OutServed      int64 `json:"out_served"`
-	BaseCalls      int64 `json:"base_calls"`
-	BaseIn         int64 `json:"base_in"`
-	BaseOut        int64 `json:"base_out"`
-	DebtFloorCalls int64 `json:"debt_floor_calls"`
-	LastLoginAt    int64 `json:"last_login_at"`
-	CreatedAt      int64 `json:"created_at"`
-	UpdatedAt      int64 `json:"updated_at"`
+// GatewayToken 是网关消费令牌（sk-xxx）：管理员可维护多个，供不同客户端使用。
+type GatewayToken struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`         // 备注名，便于区分用途
+	TokenHash  string `json:"-"`            // 令牌哈希（鉴权用）
+	TokenEnc   string `json:"-"`            // AES 加密的令牌（支持回显）
+	Enabled    int    `json:"enabled"`      // 1 启用 / 0 禁用
+	ExpiresAt  int64  `json:"expires_at"`   // 过期时间（unix 秒），0 = 永不过期
+	LastUsedAt int64  `json:"last_used_at"` // 最近使用时间
+	CreatedAt  int64  `json:"created_at"`
 }
 
 // Channel 表示一个上游套餐（渠道）。
 type Channel struct {
 	ID            int64  `json:"id"`
-	UserID        int64  `json:"user_id"` // 归属用户；0 = 管理员/全局
 	Name          string `json:"name"`
 	BaseURL       string `json:"base_url"`
 	Adapter       string `json:"adapter"`
@@ -57,13 +39,12 @@ type Channel struct {
 type ChannelKey struct {
 	ID          int64  `json:"id"`
 	ChannelID   int64  `json:"channel_id"`
-	UserID      int64  `json:"user_id"` // 归属用户；0 = 管理员/全局 Key
-	Name        string `json:"name"`    // Key 备注名，便于区分管理
-	Source      string `json:"source"`  // 来源（如官网/中转/朋友）
-	Remark      string `json:"remark"`  // 备注
-	APIKeyEnc   string `json:"-"`       // AES-GCM 加密后的 hex
-	AKEnc       string `json:"-"`       // AES-GCM 加密后的 Access Key（可空；SK 仍存 APIKeyEnc）
-	SecretSplit int    `json:"-"`       // 1 = AK/SK 已分开存储；0 = 旧版合并 "AK:SK"
+	Name        string `json:"name"`   // Key 备注名，便于区分管理
+	Source      string `json:"source"` // 来源（如官网/中转/朋友）
+	Remark      string `json:"remark"` // 备注
+	APIKeyEnc   string `json:"-"`      // AES-GCM 加密后的 hex
+	AKEnc       string `json:"-"`      // AES-GCM 加密后的 Access Key（可空；SK 仍存 APIKeyEnc）
+	SecretSplit int    `json:"-"`      // 1 = AK/SK 已分开存储；0 = 旧版合并 "AK:SK"
 	Enabled     int    `json:"enabled"`
 	Weight      int    `json:"weight"`
 	LastUsedAt  int64  `json:"last_used_at"`
@@ -87,12 +68,9 @@ type ModelRoute struct {
 // RequestLog 记录一次网关转发的用量与结果。
 type RequestLog struct {
 	ID               int64  `json:"id"`
-	UserID           int64  `json:"user_id"`
-	UserName         string `json:"user_name"` // 查询时联表填充，非存储字段
 	DisplayModel     string `json:"display_model"`
 	ChannelID        int64  `json:"channel_id"`
 	KeyID            int64  `json:"key_id"`
-	KeyOwnerID       int64  `json:"key_owner_id"` // 贡献者（Key 归属用户），0=平台
 	ChannelName      string `json:"channel_name"` // 查询时联表填充，非存储字段
 	UpstreamModel    string `json:"upstream_model"`
 	PromptTokens     int64  `json:"prompt_tokens"`

@@ -2,7 +2,6 @@
 
 export interface Channel {
   id: number
-  user_id: number
   name: string
   base_url: string
   adapter: string
@@ -22,8 +21,6 @@ export interface Channel {
 export interface ChannelKeyItem {
   id: number
   channel_id: number
-  user_id: number
-  owner_name: string
   name: string
   source: string
   remark: string
@@ -51,127 +48,22 @@ export interface ModelRoute {
   enabled: number
 }
 
-export interface User {
+/** 网关消费令牌（sk-xxx）：管理员可维护多个，均为全局。 */
+export interface GatewayToken {
   id: number
   name: string
-  remark: string
-  username: string
-  status: number
-  has_token: boolean
-  /** 仅创建用户时返回一次的网关 API_KEY 明文 */
-  token?: string
-  token_tail: string
-  token_expires_at: number
-  token_last_used_at: number
-  calls_spent: number
-  calls_earned: number
-  calls_balance: number
-  in_spent: number
-  out_spent: number
-  in_served: number
-  out_served: number
-  debt_floor_calls: number
-  last_login_at: number
-  created_at: number
-}
-
-/** 消费令牌（网关 sk-xxx）：直接存在 users 表内，一人一个。 */
-export interface UserToken {
-  /** 明文（可随时回显）；无令牌时为空 */
-  token?: string
-  token_tail: string
-  has_token: boolean
+  enabled: number
   expires_at: number
   last_used_at: number
-}
-
-/** 用户端：登录后的自身信息 */
-export interface PortalUser {
-  id: number
-  username: string
-  name: string
-  status: number
-  last_login_at: number
-  gateway_prefix: string
-  // 共享池账本
-  calls_spent: number
-  calls_earned: number
-  calls_balance: number
-  in_spent: number
-  out_spent: number
-  in_served: number
-  out_served: number
-  debt_floor_calls: number
-}
-
-/** 用户端：渠道（套餐，所有人可见；本人可改） */
-export interface UserChannel {
-  id: number
-  name: string
-  adapter: string
-  base_url: string
-  priority: number
-  weight: number
-  enabled: number
-  health_state: string
-  timeout_ms: number
-  extra_headers: string
-  note: string
-  user_id: number
-  owner_name: string
-  is_mine: boolean
-  my_keys: number
-}
-
-/** 用户端：模型路由（所有人可见；本人渠道的可改） */
-export interface UserRoute {
-  id: number
-  display_name: string
-  channel_id: number
-  channel_name: string
-  channel_user_id: number
-  upstream_model: string
-  priority: number
-  weight: number
-  enabled: number
-  effective_enabled: number
-  channel_enabled: number
-  is_mine: boolean
-}
-
-/** 用户端：本人录入的 API Key */
-export interface UserKey {
-  id: number
-  channel_id: number
-  channel_name: string
-  name: string
-  source: string
-  remark: string
-  masked: string
-  key_tail: string
-  has_ak: boolean
-  ak_masked: string
-  sk_masked: string
-  enabled: number
-  weight: number
-  last_used_at: number
   created_at: number
-}
-
-/** 管理员：某用户聚合详情 */
-export interface AdminUserDetail {
-  user: User
-  keys: UserKey[]
-  token: UserToken
-  today: UsageSummary
-  total: UsageSummary
-  by_model: ModelUsage[]
+  has_token: boolean
+  token_tail: string
+  /** 仅创建/轮换/回显时返回明文 */
+  token?: string
 }
 
 export interface RequestLog {
   id: number
-  user_id: number
-  user_name?: string
   display_model: string
   channel_id: number
   key_id: number
@@ -258,29 +150,4 @@ export interface ModelUsage {
   total_tokens: number
   prompt_tokens: number
   completion_tokens: number
-}
-
-export interface UserModelUsage {
-  user_id: number
-  user_name: string
-  model: string
-  requests: number
-  prompt_tokens: number
-  completion_tokens: number
-  total_tokens: number
-}
-
-/** 成员公开数据（所有人可见） */
-export interface MemberStat {
-  id: number
-  username: string
-  name: string
-  created_at: number
-  calls_spent: number
-  calls_earned: number
-  calls_balance: number
-  in_spent: number
-  out_spent: number
-  in_served: number
-  out_served: number
 }

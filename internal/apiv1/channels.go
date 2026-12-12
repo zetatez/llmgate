@@ -175,6 +175,7 @@ func createChannel(a *app.App) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+		a.InvalidateRouteCache()
 		// 创建渠道时随 body 提交的 Key 一并加密保存（单次绑定，避免二次读流）
 		if len(b.Keys) > 0 {
 			entries, err := parseKeyEntries(b.Keys)
@@ -188,7 +189,7 @@ func createChannel(a *app.App) gin.HandlerFunc {
 					return
 				}
 			}
-			if err := encryptAndAddKeyItems(a, id, 0, entries); err != nil {
+			if err := encryptAndAddKeyItems(a, id, entries); err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}
@@ -267,6 +268,7 @@ func updateChannel(a *app.App) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+		a.InvalidateRouteCache()
 		c.JSON(http.StatusOK, gin.H{"data": cur})
 	}
 }
@@ -285,6 +287,7 @@ func deleteChannel(a *app.App) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+		a.InvalidateRouteCache()
 		c.JSON(http.StatusOK, gin.H{"data": "deleted"})
 	}
 }
@@ -439,11 +442,9 @@ var _ = truncateStr // 保留工具函数（后续错误摘要可能用到）
 type keyView struct {
 	ID               int64  `json:"id"`
 	ChannelID        int64  `json:"channel_id"`
-	UserID           int64  `json:"user_id"`    // 归属用户；0 = 管理员/全局
-	OwnerName        string `json:"owner_name"` // 归属用户名（0 时为空）
-	Name             string `json:"name"`       // Key 名称（管理用）
-	Source           string `json:"source"`     // 来源
-	Remark           string `json:"remark"`     // 备注
+	Name             string `json:"name"`   // Key 名称（管理用）
+	Source           string `json:"source"` // 来源
+	Remark           string `json:"remark"` // 备注
 	Masked           string `json:"masked"`
 	KeyTail          string `json:"key_tail"`          // 明文末 4 位（辨认用）
 	HasAK            bool   `json:"has_ak"`            // 是否为 AK:SK 形式（AK 部分非空）
@@ -456,7 +457,7 @@ type keyView struct {
 }
 
 func toKeyView(a *app.App, k *models.ChannelKey) keyView {
-	v := keyView{ID: k.ID, ChannelID: k.ChannelID, UserID: k.UserID, Name: k.Name, Source: k.Source, Remark: k.Remark,
+	v := keyView{ID: k.ID, ChannelID: k.ChannelID, Name: k.Name, Source: k.Source, Remark: k.Remark,
 		Masked: "sk-****", KeyTail: a.KeyTail(k.APIKeyEnc), Enabled: k.Enabled, Weight: k.Weight, LastUsedAt: k.LastUsedAt}
 	// 列表直接给出 AK/SK 的掩码，界面无需再为展示去拉明文，
 	// 避免"复制 SK 后 AK 变成 —"这类因按需加载导致的显示跳变。
@@ -484,11 +485,9 @@ func listKeys(a *app.App) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-		owners := userNames(a)
 		out := make([]keyView, 0, len(keys))
 		for _, k := range keys {
 			v := toKeyView(a, k)
-			v.OwnerName = owners[k.UserID]
 			if channelEnabled == 1 && k.Enabled == 1 {
 				v.EffectiveEnabled = 1
 			}
@@ -496,23 +495,6 @@ func listKeys(a *app.App) gin.HandlerFunc {
 		}
 		c.JSON(http.StatusOK, gin.H{"data": out})
 	}
-}
-
-// userNames 返回 id -> 用户名（用于 Key 归属展示）。
-func userNames(a *app.App) map[int64]string {
-	m := map[int64]string{}
-	list, err := store.ListUsers(a.DB)
-	if err != nil {
-		return m
-	}
-	for _, u := range list {
-		name := u.Name
-		if name == "" {
-			name = u.Username
-		}
-		m[u.ID] = name
-	}
-	return m
 }
 
 // addKeysBody 兼容两种体：
@@ -598,7 +580,7 @@ func addKeys(a *app.App) gin.HandlerFunc {
 				return
 			}
 		}
-		if err := encryptAndAddKeyItems(a, id, 0, entries); err != nil {
+		if err := encryptAndAddKeyItems(a, id, entries); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
@@ -606,7 +588,7 @@ func addKeys(a *app.App) gin.HandlerFunc {
 	}
 }
 
-func encryptAndAddKeyItems(a *app.App, channelID, userID int64, entries []keyEntry) error {
+func encryptAndAddKeyItems(a *app.App, channelID int64, entries []keyEntry) error {
 	items := make([]store.KeyInput, 0, len(entries))
 	for _, e := range entries {
 		ak, sk, err := entrySecret(e)
@@ -623,9 +605,13 @@ func encryptAndAddKeyItems(a *app.App, channelID, userID int64, entries []keyEnt
 				return err
 			}
 		}
-		items = append(items, store.KeyInput{UserID: userID, Name: e.Name, Source: e.Source, Remark: e.Remark, Encrypted: skEnc, AKEncrypted: akEnc})
+		items = append(items, store.KeyInput{Name: e.Name, Source: e.Source, Remark: e.Remark, Encrypted: skEnc, AKEncrypted: akEnc})
 	}
-	return store.AddChannelKeys(a.DB, channelID, items)
+	if err := store.AddChannelKeys(a.DB, channelID, items); err != nil {
+		return err
+	}
+	a.InvalidateRouteCache()
+	return nil
 }
 
 func updateKey(a *app.App, pen *router.Penalizer) gin.HandlerFunc {
@@ -643,7 +629,6 @@ func updateKey(a *app.App, pen *router.Penalizer) gin.HandlerFunc {
 			SK      *string `json:"sk"`  // 提供即替换 SK
 			Enabled *int    `json:"enabled"`
 			Weight  *int    `json:"weight"`
-			UserID  *int64  `json:"user_id"` // 提供即变更归属（0 = 管理员/全局）
 		}
 		if !decode(c, &b) {
 			return
@@ -672,22 +657,11 @@ func updateKey(a *app.App, pen *router.Penalizer) gin.HandlerFunc {
 		if b.Weight != nil && *b.Weight > 0 {
 			cur.Weight = *b.Weight
 		}
-		if b.UserID != nil {
-			if *b.UserID > 0 {
-				if owner, err := store.GetUser(a.DB, *b.UserID); err != nil {
-					c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-					return
-				} else if owner == nil {
-					c.JSON(http.StatusBadRequest, gin.H{"error": "owner user not found"})
-					return
-				}
-			}
-			cur.UserID = *b.UserID
-		}
 		if err := store.UpdateChannelKey(a.DB, cur); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+		a.InvalidateRouteCache()
 		if newSK, newAK, changed, err := updatedSecret(a, cur, b.Key, b.AK, b.SK); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
@@ -716,7 +690,6 @@ func updateKey(a *app.App, pen *router.Penalizer) gin.HandlerFunc {
 			}
 		}
 		v := toKeyView(a, cur)
-		v.OwnerName = userNames(a)[cur.UserID]
 		c.JSON(http.StatusOK, gin.H{"data": v})
 	}
 }
@@ -731,6 +704,7 @@ func deleteKey(a *app.App) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+		a.InvalidateRouteCache()
 		c.JSON(http.StatusOK, gin.H{"data": "deleted"})
 	}
 }

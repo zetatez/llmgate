@@ -254,150 +254,6 @@ func TestParseIDAndDecode(t *testing.T) {
 	}
 }
 
-// ---- users.go ----
-
-func TestUsersCRUD(t *testing.T) {
-	a := newApp(t)
-	r := newRouter(a, nil)
-	tok := testAdminToken
-
-	w := do(r, http.MethodGet, basePath+"/users", "", tok, "")
-	if w.Code != http.StatusOK {
-		t.Fatalf("list users = %d", w.Code)
-	}
-	var lst struct {
-		Data []userView `json:"data"`
-	}
-	decodeBody(t, w, &lst)
-	if len(lst.Data) != 0 {
-		t.Fatalf("expected empty users, got %d", len(lst.Data))
-	}
-
-	// 创建：username + password 必填，建号即下发一次性明文 API_KEY
-	cb := `{"name":"alice","remark":"r1","username":"alice","password":"secret1","status":1}`
-	w = do(r, http.MethodPost, basePath+"/users", cb, tok, "")
-	if w.Code != http.StatusOK {
-		t.Fatalf("create user = %d, body=%s", w.Code, w.Body.String())
-	}
-	var created struct {
-		Data userView `json:"data"`
-	}
-	decodeBody(t, w, &created)
-	if created.Data.Username != "alice" || created.Data.Status != 1 {
-		t.Fatalf("create user result = %+v", created.Data)
-	}
-	if !created.Data.HasToken || !strings.HasPrefix(created.Data.Token, "sk-") {
-		t.Fatalf("new user should have an API_KEY, got %+v", created.Data)
-	}
-	if created.Data.TokenTail != created.Data.Token[len(created.Data.Token)-4:] {
-		t.Fatalf("token tail mismatch: %+v", created.Data)
-	}
-	if created.Data.DebtFloorCalls != -1000 {
-		t.Fatalf("default call overdraft = %d, want -1000", created.Data.DebtFloorCalls)
-	}
-	uid := created.Data.ID
-
-	// 创建：缺 username / 密码过短 / 重名 / 非法 JSON
-	if w := do(r, http.MethodPost, basePath+"/users", `{"username":"","password":"secret1"}`, tok, ""); w.Code != http.StatusBadRequest {
-		t.Fatalf("create empty-username = %d, want 400", w.Code)
-	}
-	if w := do(r, http.MethodPost, basePath+"/users", `{"username":"bob","password":"123"}`, tok, ""); w.Code != http.StatusBadRequest {
-		t.Fatalf("create short-password = %d, want 400", w.Code)
-	}
-	if w := do(r, http.MethodPost, basePath+"/users", cb, tok, ""); w.Code != http.StatusConflict {
-		t.Fatalf("create duplicate username = %d, want 409", w.Code)
-	}
-	if w := do(r, http.MethodPost, basePath+"/users", `{invalid`, tok, ""); w.Code != http.StatusBadRequest {
-		t.Fatalf("create bad body = %d, want 400", w.Code)
-	}
-
-	// 更新（部分字段）
-	w = do(r, http.MethodPut, basePath+"/users/"+fmt.Sprint(uid), `{"name":"bob","status":0,"debt_floor_calls":-200}`, tok, "")
-	if w.Code != http.StatusOK {
-		t.Fatalf("update user = %d, body=%s", w.Code, w.Body.String())
-	}
-	var uv struct {
-		Data userView `json:"data"`
-	}
-	decodeBody(t, w, &uv)
-	if uv.Data.Name != "bob" || uv.Data.Status != 0 {
-		t.Fatalf("update result = %+v", uv.Data)
-	}
-	if uv.Data.DebtFloorCalls != -200 {
-		t.Fatalf("call overdraft update = %d, want -200", uv.Data.DebtFloorCalls)
-	}
-
-	if w := do(r, http.MethodPut, basePath+"/users/9999", `{"name":"x"}`, tok, ""); w.Code != http.StatusNotFound {
-		t.Fatalf("update missing = %d, want 404", w.Code)
-	}
-	if w := do(r, http.MethodPut, basePath+"/users/abc", `{"name":"x"}`, tok, ""); w.Code != http.StatusBadRequest {
-		t.Fatalf("update bad id = %d, want 400", w.Code)
-	}
-
-	// 唯一消费令牌：建号自动创建 → 更新过期 → GET 同一条 → 轮换 → 吊销
-	w = do(r, http.MethodGet, basePath+"/users/"+fmt.Sprint(uid)+"/token", "", tok, "")
-	if w.Code != http.StatusOK {
-		t.Fatalf("get token = %d, body=%s", w.Code, w.Body.String())
-	}
-	var gt struct {
-		Data tokenView `json:"data"`
-	}
-	decodeBody(t, w, &gt)
-	if !gt.Data.HasToken {
-		t.Fatalf("expected auto-created token, got %+v", gt.Data)
-	}
-	w = do(r, http.MethodPut, basePath+"/users/"+fmt.Sprint(uid)+"/token", `{"expires_in_days":30}`, tok, "")
-	if w.Code != http.StatusOK {
-		t.Fatalf("update token = %d, body=%s", w.Code, w.Body.String())
-	}
-	var nt struct {
-		Data tokenView `json:"data"`
-	}
-	decodeBody(t, w, &nt)
-	if !nt.Data.HasToken || !strings.HasPrefix(nt.Data.Token, "sk-") || nt.Data.TokenTail != nt.Data.Token[len(nt.Data.Token)-4:] {
-		t.Fatalf("create token result = %+v", nt.Data)
-	}
-	if nt.Data.ExpiresAt == 0 {
-		t.Fatal("expiry should be set")
-	}
-	// GET 返回同一条令牌
-	w = do(r, http.MethodGet, basePath+"/users/"+fmt.Sprint(uid)+"/token", "", tok, "")
-	decodeBody(t, w, &gt)
-	if gt.Data.Token != nt.Data.Token {
-		t.Fatalf("get token mismatch: %+v", gt.Data)
-	}
-	// 轮换密钥
-	w = do(r, http.MethodPost, basePath+"/users/"+fmt.Sprint(uid)+"/token/rotate", "", tok, "")
-	var rot struct {
-		Data tokenView `json:"data"`
-	}
-	decodeBody(t, w, &rot)
-	if rot.Data.Token == nt.Data.Token {
-		t.Fatal("rotate should change the secret")
-	}
-	// 不存在用户 → 404
-	if w := do(r, http.MethodGet, basePath+"/users/9999/token", "", tok, ""); w.Code != http.StatusNotFound {
-		t.Fatalf("token missing user = %d, want 404", w.Code)
-	}
-	// 吊销
-	if w := do(r, http.MethodDelete, basePath+"/users/"+fmt.Sprint(uid)+"/token", "", tok, ""); w.Code != http.StatusOK {
-		t.Fatalf("delete token = %d, body=%s", w.Code, w.Body.String())
-	}
-
-	// 删除
-	if w := do(r, http.MethodDelete, basePath+"/users/"+fmt.Sprint(uid), "", tok, ""); w.Code != http.StatusOK {
-		t.Fatalf("delete user = %d, body=%s", w.Code, w.Body.String())
-	}
-	w = do(r, http.MethodGet, basePath+"/users", "", tok, "")
-	decodeBody(t, w, &lst)
-	if len(lst.Data) != 0 {
-		t.Fatalf("list after delete = %+v", lst.Data)
-	}
-	// 删除不存在 → store 报错 → 500
-	if w := do(r, http.MethodDelete, basePath+"/users/9999", "", tok, ""); w.Code != http.StatusInternalServerError {
-		t.Fatalf("delete missing = %d, want 500", w.Code)
-	}
-}
 
 // ---- channels.go ----
 
@@ -735,15 +591,10 @@ func TestModelRoutesCRUD(t *testing.T) {
 
 // ---- logs.go：查询 / 统计 / 设置 ----
 
-// seedLogs 经 store 插入日志数据，保证 created_at=今天、联表有渠道与用户。
+// seedLogs 经 store 插入日志数据，保证 created_at=今天、联表有渠道。
 func seedLogs(t *testing.T, a *app.App) {
 	t.Helper()
 	db := a.DB
-
-	if _, err := db.Exec(`INSERT INTO users (name, remark, token_hash, token_enc, status, created_at, updated_at)
-		VALUES ('u1','','','',1,1,1)`); err != nil {
-		t.Fatalf("seed user: %v", err)
-	}
 
 	var logs []*models.RequestLog
 	rows := []struct {
@@ -756,7 +607,7 @@ func seedLogs(t *testing.T, a *app.App) {
 	}
 	for _, x := range rows {
 		logs = append(logs, &models.RequestLog{
-			UserID: 1, DisplayModel: x.model, UpstreamModel: "up",
+			DisplayModel: x.model, UpstreamModel: "up",
 			PromptTokens: 10, CompletionTokens: 5, TotalTokens: x.tokens,
 			LatencyMS: 20, Status: x.status, CreatedAt: models.Now(),
 		})
@@ -773,8 +624,8 @@ func seedLogs(t *testing.T, a *app.App) {
 	} else {
 		_ = db.QueryRow(`SELECT id FROM channels ORDER BY id DESC LIMIT 1`).Scan(&chID)
 	}
-	if _, err := db.Exec(`INSERT INTO request_logs (user_id, display_model, channel_id, upstream_model, prompt_tokens, completion_tokens, total_tokens, cost, latency_ms, status, created_at)
-		VALUES (1,'m-a',?, 'up', 10, 5, 15, 0.2, 10, 'success', ?)`, chID, models.Now()); err != nil {
+	if _, err := db.Exec(`INSERT INTO request_logs (display_model, channel_id, upstream_model, prompt_tokens, completion_tokens, total_tokens, latency_ms, status, created_at)
+		VALUES ('m-a',?, 'up', 10, 5, 15, 10, 'success', ?)`, chID, models.Now()); err != nil {
 		t.Fatalf("seed channel log: %v", err)
 	}
 }
@@ -796,15 +647,6 @@ func TestLogsQueryAndUsage(t *testing.T) {
 	decodeBody(t, w, &ql)
 	if len(ql.Data) < 1 {
 		t.Fatal("query logs returned none")
-	}
-
-	// usage / by-user-model（默认 7 天）
-	if w := do(r, http.MethodGet, basePath+"/logs/usage/by-user-model", "", tok, ""); w.Code != http.StatusOK {
-		t.Fatalf("usage by-user-model = %d, body=%s", w.Code, w.Body.String())
-	}
-	// days=0（全部）
-	if w := do(r, http.MethodGet, basePath+"/logs/usage/by-user-model?days=0", "", tok, ""); w.Code != http.StatusOK {
-		t.Fatalf("usage by-user-model days=0 = %d", w.Code)
 	}
 
 	// usage / by-model（今天）

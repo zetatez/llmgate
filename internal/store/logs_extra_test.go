@@ -20,9 +20,9 @@ func TestInsertLogsEmptyAndQueryFilters(t *testing.T) {
 	chanID := createChannelFor(t, db)
 	now := models.Now()
 	logs := []*models.RequestLog{
-		{UserID: 1, DisplayModel: "gpt", ChannelID: chanID, KeyID: 1, UpstreamModel: "u-gpt", PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15, LatencyMS: 100, Status: "success", CreatedAt: now - 86400},
-		{UserID: 1, DisplayModel: "gpt", ChannelID: chanID, KeyID: 2, UpstreamModel: "u-gpt", TotalTokens: 8, Status: "error", ErrorCode: "E1", CreatedAt: now - 3600},
-		{UserID: 2, DisplayModel: "claude", ChannelID: 0, UpstreamModel: "u-claude", TotalTokens: 30, Status: "success", Stream: 1, CreatedAt: now},
+		{DisplayModel: "gpt", ChannelID: chanID, KeyID: 1, UpstreamModel: "u-gpt", PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15, LatencyMS: 100, Status: "success", CreatedAt: now - 86400},
+		{DisplayModel: "gpt", ChannelID: chanID, KeyID: 2, UpstreamModel: "u-gpt", TotalTokens: 8, Status: "error", ErrorCode: "E1", CreatedAt: now - 3600},
+		{DisplayModel: "claude", ChannelID: 0, UpstreamModel: "u-claude", TotalTokens: 30, Status: "success", Stream: 1, CreatedAt: now},
 	}
 	if err := InsertLogs(db, logs); err != nil {
 		t.Fatalf("insert logs: %v", err)
@@ -86,9 +86,9 @@ func TestUsageAggregations(t *testing.T) {
 	db := setupDB(t)
 	now := models.Now()
 	logs := []*models.RequestLog{
-		{UserID: 1, DisplayModel: "gpt", PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15, Status: "success", CreatedAt: now},
-		{UserID: 1, DisplayModel: "gpt", TotalTokens: 7, Status: "error", CreatedAt: now},
-		{UserID: 2, DisplayModel: "claude", TotalTokens: 20, Status: "success", CreatedAt: now},
+		{DisplayModel: "gpt", PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15, Status: "success", CreatedAt: now},
+		{DisplayModel: "gpt", TotalTokens: 7, Status: "error", CreatedAt: now},
+		{DisplayModel: "claude", TotalTokens: 20, Status: "success", CreatedAt: now},
 	}
 	if err := InsertLogs(db, logs); err != nil {
 		t.Fatal(err)
@@ -134,23 +134,6 @@ func TestUsageAggregations(t *testing.T) {
 	if s2.TotalRequests != 0 {
 		t.Fatalf("expected empty summary, got %+v", s2)
 	}
-
-	// UsageByUserModel。
-	byUser, err := UsageByUserModel(db, 0, 0)
-	if err != nil {
-		t.Fatalf("usage by user model: %v", err)
-	}
-	if len(byUser) != 2 { // 用户1×gpt 聚合为一行，用户2×claude 一行
-		t.Fatalf("expected 2 user-model rows, got %d", len(byUser))
-	}
-	// 用户 1 x gpt 聚合。
-	for _, m := range byUser {
-		if m.UserID == 1 && m.Model == "gpt" {
-			if m.Requests != 2 || m.TotalTokens != 22 {
-				t.Fatalf("user-model agg mismatch: %+v", m)
-			}
-		}
-	}
 }
 
 func TestChannelStatsTodayAndRecentFailures(t *testing.T) {
@@ -186,5 +169,36 @@ func TestChannelStatsTodayAndRecentFailures(t *testing.T) {
 	fails2, _ := RecentFailures(db, 100)
 	if len(fails2) != 2 {
 		t.Fatalf("expected 2 failures with big limit, got %d", len(fails2))
+	}
+}
+
+// 回归：InsertLogs 必须同时写入本地日/小时桶键，供统计查询走索引分组。
+func TestInsertLogsSetsBucketKeys(t *testing.T) {
+	db := setupDB(t)
+	createdAt := models.Now()
+	if err := InsertLogs(db, []*models.RequestLog{{
+		DisplayModel: "m", TotalTokens: 7, Status: "success", CreatedAt: createdAt,
+	}}); err != nil {
+		t.Fatalf("insert logs: %v", err)
+	}
+	wantDay, wantHour := logBucketKeys(createdAt)
+	var day, hour string
+	if err := db.QueryRow(`SELECT day_key, hour_key FROM request_logs LIMIT 1`).Scan(&day, &hour); err != nil {
+		t.Fatalf("scan bucket keys: %v", err)
+	}
+	if day != wantDay || hour != wantHour {
+		t.Fatalf("bucket keys = (%q,%q), want (%q,%q)", day, hour, wantDay, wantHour)
+	}
+	if day == "" || hour == "" {
+		t.Fatalf("bucket keys must not be empty")
+	}
+
+	// 按日聚合应能读到刚写入的这条日志。
+	points, err := UsageByDay(db, 1)
+	if err != nil {
+		t.Fatalf("usage by day: %v", err)
+	}
+	if len(points) != 1 || points[0].Date != wantDay || points[0].Requests != 1 {
+		t.Fatalf("usage by day = %+v, want date %s requests 1", points, wantDay)
 	}
 }

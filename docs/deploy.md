@@ -1,6 +1,6 @@
 # 部署指南
 
-LLMGate 是一个**单容器**应用（Go 后端 + 内嵌 Vue 前端），部署极简。推荐 Docker Compose 方式，适合 VPS / NAS / 家宽小主机。
+LLMGATE 是一个**单容器**应用（Go 后端 + 内嵌 Vue 前端），部署极简。推荐 Docker Compose 方式，适合 VPS / NAS / 家宽小主机。
 
 ## 一、Docker Compose 部署（推荐）
 
@@ -38,19 +38,15 @@ curl -o /dev/null -w '%{http_code}\n' http://<服务器IP>:3210/   # → 200（�
 ```
 
 ### 第 5 步：初始化使用
-1. 浏览器打开 `http://<服务器IP>:3210`，登录页选 **Admin**，用 `LGM_ADMIN_TOKEN` 登录管理后台
-2. **Channels**：新建上游渠道（Base URL + 适配器；Key 可稍后由用户录入）
-3. **Model Routes**：把对外模型名绑定渠道
-4. **Users**：创建用户账号（用户名 + 密码）
-5. 用户打开同一地址，登录页选 **User**，用账号登录后：
-   - 在 **My API Keys** 录入自己的上游 API Key（选择渠道）
-   - 在 **My Tokens** 创建自己的 `sk-` 消费令牌（每人一个，可设置过期/随时轮换）
-6. 在任意 OpenAI 兼容客户端中配置：
+1. 浏览器打开 `http://<服务器IP>:3210`，用 `LGM_ADMIN_TOKEN` 登录管理后台
+2. **Channels**：新建上游渠道（Base URL + 适配器），在渠道下录入上游 API Key
+3. **Model Routes**：把对外模型名绑定渠道（也可点 **Sync All Routes** 自动拉取）
+4. **API KEY**：创建 `sk-` 网关令牌（可建多个供不同客户端使用，支持过期与轮换）
+5. 在任意 OpenAI 兼容客户端中配置：
    - **Base URL**: `http://<服务器IP>:3210/v1`
-   - **API Key**: 该用户创建的 `sk-xxx`
+   - **API Key**: 在 **API KEY** 页面创建的 `sk-xxx`
 
-> 多租户（BYOK）：网关只使用**请求用户本人录入的 Key**（按 `channel_keys.user_id` 隔离），用户之间互不可见。
-> 升级到多租户后，既有 Key 归属为「管理员/全局」不参与用户路由——可在 **Channels** 里把 Key 的 Owner 指派给某用户，或让用户自行录入。
+> 单用户模式：没有用户账号与用户门户；所有渠道、Key、路由与令牌均为全局，由管理员统一维护。
 
 ## 二、常用运维
 

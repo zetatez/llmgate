@@ -1,8 +1,10 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import ElementPlus from 'element-plus'
-import * as ElementPlusIconsVue from '@element-plus/icons-vue'
-import 'element-plus/dist/index.css'
+
+// Element Plus 组件/指令由 unplugin-vue-components 按需引入并自动带上样式。
+// 这里仅补充「以 JS 调用」的反馈组件样式（模板里不会出现对应标签）。
+import 'element-plus/es/components/message/style/css'
+import 'element-plus/es/components/message-box/style/css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 
 import App from './App.vue'
@@ -13,11 +15,6 @@ import './style.css'
 document.documentElement.classList.add('dark')
 
 const app = createApp(App)
-// 全局注册 Element Plus 图标（侧边栏菜单等以组件名引用）
-for (const [name, component] of Object.entries(ElementPlusIconsVue)) {
-  app.component(name, component)
-}
 app.use(createPinia())
 app.use(router)
-app.use(ElementPlus)
 app.mount('#app')

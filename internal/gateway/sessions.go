@@ -21,7 +21,7 @@ const (
 )
 
 type ephemeralSession struct {
-	userID  int64
+	tokenID int64
 	model   string
 	kind    string
 	expires time.Time
@@ -33,7 +33,7 @@ var (
 )
 
 // createEphemeralSession 本地签发短时 WebSocket 会话令牌（ek_...），不依赖上游。
-func createEphemeralSession(userID int64, model, kind string) (id, secret string, expires int64, err error) {
+func createEphemeralSession(tokenID int64, model, kind string) (id, secret string, expires int64, err error) {
 	rawID, err := app.GenSecret(12)
 	if err != nil {
 		return "", "", 0, err
@@ -51,12 +51,12 @@ func createEphemeralSession(userID int64, model, kind string) (id, secret string
 		}
 	}
 	secret = "ek_" + rawSecret
-	ephSessions[secret] = ephemeralSession{userID: userID, model: model, kind: kind, expires: exp}
+	ephSessions[secret] = ephemeralSession{tokenID: tokenID, model: model, kind: kind, expires: exp}
 	ephMu.Unlock()
 	return "sess_" + rawID, secret, exp.Unix(), nil
 }
 
-func resolveEphemeralSession(db *sql.DB, token string) (*models.User, string, bool) {
+func resolveEphemeralSession(db *sql.DB, token string) (*models.GatewayToken, string, bool) {
 	ephMu.Lock()
 	s, ok := ephSessions[token]
 	if ok && time.Now().After(s.expires) {
@@ -67,11 +67,11 @@ func resolveEphemeralSession(db *sql.DB, token string) (*models.User, string, bo
 	if !ok {
 		return nil, "", false
 	}
-	user, err := store.GetUser(db, s.userID)
-	if err != nil || user == nil || user.Status != 1 {
+	gwToken, err := store.GetGatewayToken(db, s.tokenID)
+	if err != nil || gwToken == nil || gwToken.Enabled != 1 {
 		return nil, "", false
 	}
-	return user, s.model, true
+	return gwToken, s.model, true
 }
 
 // resolveRequestModel 取 query model；若请求携带本地会话令牌，则回落到会话绑定的模型并校验一致性。
@@ -98,13 +98,13 @@ func handleRealtimeSession(a *app.App, bus *logbus.Bus) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "missing valid model field", "type": "invalid_request_error"}})
 			return
 		}
-		userAny, _ := c.Get(ctxUserKey)
-		user := userAny.(*models.User)
+		tokenAny, _ := c.Get(ctxTokenKey)
+		gwToken := tokenAny.(*models.GatewayToken)
 		kind := "realtime.session"
 		if strings.Contains(c.FullPath(), "transcription_sessions") {
 			kind = "realtime.transcription_session"
 		}
-		id, secret, exp, err := createEphemeralSession(user.ID, body.Model, kind)
+		id, secret, exp, err := createEphemeralSession(gwToken.ID, body.Model, kind)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"message": err.Error(), "type": "internal_error"}})
 			return
@@ -120,7 +120,6 @@ func handleRealtimeSession(a *app.App, bus *logbus.Bus) gin.HandlerFunc {
 			data["input_audio_format"] = body.InputAudioFormat
 		}
 		bus.Write(&models.RequestLog{
-			UserID:       user.ID,
 			DisplayModel: body.Model,
 			Status:       "success",
 			CreatedAt:    models.Now(),
