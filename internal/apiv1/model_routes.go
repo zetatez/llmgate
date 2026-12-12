@@ -31,6 +31,7 @@ type routeJSON struct {
 	Priority         int    `json:"priority"`
 	Weight           int    `json:"weight"`
 	Enabled          int    `json:"enabled"`
+	Custom           int    `json:"custom"`
 }
 
 func toRouteJSON(r *models.ModelRoute, chName string, chEnabled int) routeJSON {
@@ -42,6 +43,7 @@ func toRouteJSON(r *models.ModelRoute, chName string, chEnabled int) routeJSON {
 		ID: r.ID, DisplayName: r.DisplayName, ChannelID: r.ChannelID, ChannelName: chName,
 		ChannelEnabled: chEnabled, EffectiveEnabled: eff,
 		UpstreamModel: r.UpstreamModel, UpstreamName: r.UpstreamName, Priority: r.Priority, Weight: r.Weight, Enabled: r.Enabled,
+		Custom: r.Custom,
 	}
 }
 
@@ -98,7 +100,7 @@ func createModelRoute(a *app.App) gin.HandlerFunc {
 		}
 		r := &models.ModelRoute{
 			DisplayName: b.DisplayName, ChannelID: b.ChannelID, UpstreamModel: b.UpstreamModel,
-			Priority: b.Priority, Weight: weight, Enabled: enabled,
+			Priority: b.Priority, Weight: weight, Enabled: enabled, Custom: 1,
 		}
 		id, err := store.CreateModelRoute(a.DB, r)
 		if err != nil {

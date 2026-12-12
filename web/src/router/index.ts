@@ -18,7 +18,7 @@ const router = createRouter({
         { path: 'dashboard', name: 'dashboard', component: () => import('../views/DashboardView.vue'), meta: { title: 'Overview', area: 'admin' } },
         { path: 'channels', name: 'channels', component: () => import('../views/ChannelsView.vue'), meta: { title: 'Channels', area: 'admin' } },
         { path: 'model-routes', name: 'model-routes', component: () => import('../views/ModelRoutesView.vue'), meta: { title: 'Routes', area: 'admin' } },
-        { path: 'tokens', name: 'tokens', component: () => import('../views/TokensView.vue'), meta: { title: 'API KEY', area: 'admin' } },
+        { path: 'tokens', name: 'tokens', component: () => import('../views/TokensView.vue'), meta: { title: 'API Key', area: 'admin' } },
         { path: 'logs', name: 'logs', component: () => import('../views/LogsView.vue'), meta: { title: 'Logs', area: 'admin' } },
         { path: 'settings', name: 'settings', component: () => import('../views/SettingsView.vue'), meta: { title: 'Settings', area: 'admin' } },
       ],

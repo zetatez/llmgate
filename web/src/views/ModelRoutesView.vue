@@ -14,6 +14,7 @@ const expandedKeys = ref<string[]>([])
 const page = ref(1)
 const pageSize = ref(20)
 const activeTab = ref<'synced' | 'custom'>('synced')
+const customSearch = ref('')
 
 const dialog = reactive({ visible: false, id: 0, display_name: '', channel_id: 0, upstream_model: '', priority: 0, weight: 1, enabled: 1 })
 
@@ -94,9 +95,10 @@ function upstreamOptions(channelId: number): string[] {
 }
 
 // ---------- 自定义路由分组 ----------
-// 自定义路由 = 与上游不同名、且不是厂商前缀自动别名（display 不以 "/upstream_model" 结尾）
+// 自定义路由 = 管理员手工创建的路由（后端显式标记 custom=1），
+// 不再用"名字是否等于上游/以厂商前缀结尾"来推断，避免自动同步路由被误判。
 function isCustomRoute(r: ModelRoute): boolean {
-  return r.display_name !== r.upstream_model && !r.display_name.endsWith('/' + r.upstream_model)
+  return r.custom === 1
 }
 
 const customGroups = computed<Array<{ display_name: string; routes: ModelRoute[]; count: number; enabledCount: number }>>(() => {
@@ -111,6 +113,16 @@ const customGroups = computed<Array<{ display_name: string; routes: ModelRoute[]
     return { display_name: name, routes, count: routes.length, enabledCount: enabled.length }
   })
   return sortActiveFirst(out)
+})
+
+const filteredCustomGroups = computed(() => {
+  const q = customSearch.value.trim().toLowerCase()
+  if (!q) return customGroups.value
+  return customGroups.value.filter((g) =>
+    g.display_name.toLowerCase().includes(q) ||
+    g.routes.some((r) =>
+      (r.upstream_model || '').toLowerCase().includes(q) ||
+      (r.channel_name || '').toLowerCase().includes(q)))
 })
 
 const customDialog = reactive({
@@ -338,12 +350,14 @@ onMounted(load)
           </el-tab-pane>
 
           <el-tab-pane label="Custom Routes" name="custom">
-            <div class="tab-toolbar end">
+            <div class="tab-toolbar">
+              <el-input v-model="customSearch" placeholder="Search custom route / channel / upstream model" clearable style="width: 300px" />
+              <div style="flex: 1" />
               <el-button type="primary" size="small" :disabled="!channelOptions.length" @click="openCustomCreate">New Custom Route</el-button>
             </div>
 
             <div class="table-wrap">
-              <el-table v-loading="loading" :data="customGroups" size="small" row-key="display_name" height="100%">
+              <el-table v-loading="loading" :data="filteredCustomGroups" size="small" row-key="display_name" height="100%">
                 <el-table-column type="expand">
                   <template #default="{ row }">
                     <el-table :data="row.routes" size="small" class="inner-table">
@@ -383,7 +397,7 @@ onMounted(load)
                 </el-table-column>
               </el-table>
             </div>
-            <el-alert v-if="!customGroups.length && !loading" class="mt" title="No custom routes yet." type="info" :closable="false" />
+            <el-alert v-if="!filteredCustomGroups.length && !loading" class="mt" :title="customSearch.trim() ? 'No matching custom routes.' : 'No custom routes yet.'" type="info" :closable="false" />
             <p class="tip-line">Upstreams are tried by priority/weight; unavailable ones are skipped.</p>
           </el-tab-pane>
         </el-tabs>

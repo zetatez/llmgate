@@ -11,7 +11,7 @@ echarts.use([BarChart, LineChart, GridComponent, LegendComponent, TooltipCompone
 import { logsApi, settingsApi } from '../api'
 import type { DashboardPayload } from '../api'
 import { ElMessage } from 'element-plus'
-import { Connection, ChatDotRound, WarningFilled, CopyDocument, Refresh } from '@element-plus/icons-vue'
+import { Connection, ChatDotRound, WarningFilled, CopyDocument, Refresh, Document, EditPen, CircleCheck } from '@element-plus/icons-vue'
 import { usageVendorOf } from '../utils/vendor'
 import { fmtShort } from '../utils/format'
 import { useCopy } from '../utils/copy'
@@ -79,9 +79,16 @@ const range = computed(() => {
   return w.reduce((s, p) => ({
     req: s.req + (p.requests || 0),
     tokens: s.tokens + (p.total_tokens || 0),
+    prompt: s.prompt + (p.prompt_tokens || 0),
     errors: s.errors + (p.errors || 0),
-  }), { req: 0, tokens: 0, errors: 0 })
+  }), { req: 0, tokens: 0, prompt: 0, errors: 0 })
 })
+
+// pct 计算成功率；分母为 0 时返回 "-"。
+function pct(ok: number, total: number): string {
+  if (!total) return '-'
+  return ((ok / total) * 100).toFixed(1) + '%'
+}
 
 interface Stat {
   label: string
@@ -95,9 +102,14 @@ interface Stat {
 const stats = computed<Stat[]>(() => {
   const r = range.value
   const t = payload.value?.today
+  const comp = Math.max(0, r.tokens - r.prompt)
+  const todayComp = Math.max(0, (t?.total_tokens ?? 0) - (t?.prompt_tokens ?? 0))
   return [
     { label: 'Requests', value: humanNum(r.req), today: `today ${t?.total_requests ?? 0}`, icon: Connection, color: 'var(--el-color-primary)', bg: 'rgba(138,144,160,.16)' },
     { label: 'Tokens', value: humanNum(r.tokens), today: `today ${humanNum(t?.total_tokens)}`, icon: ChatDotRound, color: '#6f9a86', bg: 'rgba(111,154,134,.15)' },
+    { label: 'Prompt', value: humanNum(r.prompt), today: `today ${humanNum(t?.prompt_tokens)}`, icon: Document, color: '#d3b27f', bg: 'rgba(211,178,127,.16)' },
+    { label: 'Completion', value: humanNum(comp), today: `today ${humanNum(todayComp)}`, icon: EditPen, color: '#7a93b8', bg: 'rgba(122,147,184,.16)' },
+    { label: 'Success', value: pct(r.req - r.errors, r.req), today: `today ${pct((t?.total_requests ?? 0) - (t?.errors ?? 0), t?.total_requests ?? 0)}`, icon: CircleCheck, color: '#6f9a86', bg: 'rgba(111,154,134,.15)' },
     { label: 'Errors', value: humanNum(r.errors), today: `today ${t?.errors ?? 0}`, icon: WarningFilled, color: r.errors > 0 ? '#c9808a' : '#6f9a86', bg: r.errors > 0 ? 'rgba(201,128,138,.16)' : 'rgba(111,154,134,.15)' },
   ]
 })
@@ -338,7 +350,7 @@ onBeforeUnmount(() => {
 
     <!-- 统计卡（区间） -->
     <el-row :gutter="14" class="mt">
-      <el-col v-for="s in stats" :key="s.label" :xs="12" :md="8">
+      <el-col v-for="s in stats" :key="s.label" :xs="12" :sm="8" :md="8" :lg="4">
         <el-card shadow="never" class="stat-card">
           <div class="stat-row">
             <div class="stat-icon" :style="{ background: s.bg, color: s.color }">
@@ -362,7 +374,7 @@ onBeforeUnmount(() => {
               <span>Hourly tokens (last 24h)</span>
             </div>
           </template>
-          <div ref="hourEl" style="height: 160px"></div>
+          <div ref="hourEl" style="height: 140px"></div>
         </el-card>
       </el-col>
       <el-col :xs="24" :lg="14">
@@ -374,7 +386,7 @@ onBeforeUnmount(() => {
             </div>
           </template>
           <template v-if="!weekEmpty">
-            <div ref="chartEl" style="height: 160px"></div>
+            <div ref="chartEl" style="height: 140px"></div>
           </template>
           <el-empty v-else description="No usage in the selected period" :image-size="60" />
         </el-card>
@@ -448,7 +460,7 @@ onBeforeUnmount(() => {
             </div>
           </template>
           <template v-if="sharePoints.length">
-            <div ref="shareEl" style="height: 220px"></div>
+            <div ref="shareEl" style="height: 180px"></div>
           </template>
           <el-empty v-else description="No usage yet" :image-size="60" />
         </el-card>
@@ -468,7 +480,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </template>
-          <el-table :data="payload?.failures ?? []" size="small" max-height="200">
+          <el-table :data="payload?.failures ?? []" size="small" max-height="150">
             <el-table-column label="Time" width="96">
               <template #default="{ row }">{{ fmtShort(row.created_at) }}</template>
             </el-table-column>
@@ -486,13 +498,15 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .chart-card { height: 100%; }
-.chart-card :deep(.el-card__body) { padding: 8px 12px 4px; }
+.chart-card :deep(.el-card__body) { padding: 6px 10px 2px; }
 .toolbar-card {
   background: transparent;
   border: none;
   box-shadow: none;
   padding: 0;
 }
+/* 工具栏卡片不要 body 内边距，避免顶部多出一行空白 */
+.toolbar-card :deep(.el-card__body) { padding: 0; }
 .toolbar {
   display: flex;
   align-items: center;
@@ -523,7 +537,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .stat-card {
-  margin-bottom: 10px;
+  margin-bottom: 6px;
 }
 /* 扁平 KPI：收紧卡片内边距，数值与 today 同排一行 */
 .stat-card :deep(.el-card__body) {
@@ -533,6 +547,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 .stat-icon {
   width: 26px;
@@ -547,8 +562,9 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 2px 6px;
   min-width: 0;
+  overflow: hidden;
 }
 .stat-num {
   font-size: 19px;
@@ -562,6 +578,9 @@ onBeforeUnmount(() => {
   font-size: 11.5px;
   line-height: 1.1;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 .stat-today {
   color: var(--ll-muted);
@@ -580,12 +599,12 @@ onBeforeUnmount(() => {
 .rank-item {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 5px 0;
+  gap: 8px;
+  padding: 3px 0;
 }
 /* 固定最大高度，超出时卡片内部滚动 */
 .rank-scroll {
-  max-height: 260px;
+  max-height: 200px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -652,10 +671,10 @@ onBeforeUnmount(() => {
 .change.down { color: #c9808a; }
 .change.new { color: var(--el-color-primary); }
 .bar {
-  height: 6px;
+  height: 5px;
   border-radius: 3px;
   background: var(--ll-soft);
-  margin-top: 5px;
+  margin-top: 3px;
   overflow: hidden;
 }
 .bar-inner {
@@ -664,7 +683,7 @@ onBeforeUnmount(() => {
   transition: width .3s ease;
 }
 .mt {
-  margin-top: 12px;
+  margin-top: 8px;
 }
 .ml {
   margin-left: 6px;

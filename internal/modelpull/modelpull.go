@@ -115,7 +115,7 @@ func PullChannel(ctx context.Context, a *app.App, ch *models.Channel, opt Option
 			}
 		} else if _, err := store.CreateModelRoute(a.DB, &models.ModelRoute{
 			DisplayName: display, ChannelID: ch.ID, UpstreamModel: m.ID, UpstreamName: m.Name,
-			Priority: opt.Priority, Weight: weight, Enabled: 1,
+			Priority: opt.Priority, Weight: weight, Enabled: 1, Custom: 0, // 自动同步路由
 		}); err != nil {
 			return nil, err
 		} else {

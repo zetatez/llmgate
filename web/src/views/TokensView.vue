@@ -118,7 +118,7 @@ onMounted(load)
     <el-card shadow="never">
       <template #header>
         <div class="head">
-          <span class="dim">{{ list.length }} API KEY(s)</span>
+          <span class="dim">{{ list.length }} API Key(s)</span>
           <el-button type="primary" size="small" @click="openCreate">New Token</el-button>
         </div>
       </template>
@@ -159,7 +159,7 @@ onMounted(load)
       </el-table>
     </el-card>
 
-    <el-dialog v-model="createDialog.visible" title="New API KEY" width="480px">
+    <el-dialog v-model="createDialog.visible" title="New API Key" width="480px">
       <el-form label-width="120px">
         <el-form-item label="Name"><el-input v-model="createDialog.name" placeholder="e.g. claude-code / laptop" /></el-form-item>
         <el-form-item label="Expires in (days)">
@@ -173,7 +173,7 @@ onMounted(load)
       </template>
     </el-dialog>
 
-    <el-dialog v-model="plainVisible" title="Your API KEY" width="560px">
+    <el-dialog v-model="plainVisible" title="Your API Key" width="560px">
       <el-alert type="warning" :closable="false" class="mb" title="Copy it now. You can reveal it again from the token list." />
       <div class="token-row">
         <code class="token-plain">{{ plainToken }}</code>

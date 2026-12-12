@@ -61,6 +61,7 @@ type ModelRoute struct {
 	Priority      int    `json:"priority"`
 	Weight        int    `json:"weight"`
 	Enabled       int    `json:"enabled"`
+	Custom        int    `json:"custom"` // 1=管理员手工创建的自定义路由；0=自动同步路由
 	CreatedAt     int64  `json:"created_at"`
 	UpdatedAt     int64  `json:"updated_at"`
 }

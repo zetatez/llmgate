@@ -8,7 +8,7 @@ import (
 	"llmgate/internal/models"
 )
 
-const routeCols = `id, display_name, channel_id, upstream_model, upstream_name, priority, weight, enabled, created_at, updated_at`
+const routeCols = `id, display_name, channel_id, upstream_model, upstream_name, priority, weight, enabled, custom, created_at, updated_at`
 
 // ListModelRoutes 返回全部模型路由。
 func ListModelRoutes(db *sql.DB) ([]*models.ModelRoute, error) {
@@ -20,7 +20,7 @@ func ListModelRoutes(db *sql.DB) ([]*models.ModelRoute, error) {
 	var out []*models.ModelRoute
 	for rows.Next() {
 		r := &models.ModelRoute{}
-		if err := rows.Scan(&r.ID, &r.DisplayName, &r.ChannelID, &r.UpstreamModel, &r.UpstreamName, &r.Priority, &r.Weight, &r.Enabled, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.DisplayName, &r.ChannelID, &r.UpstreamModel, &r.UpstreamName, &r.Priority, &r.Weight, &r.Enabled, &r.Custom, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -38,7 +38,7 @@ func ListRoutesForModel(db *sql.DB, displayName string) ([]*models.ModelRoute, e
 	var out []*models.ModelRoute
 	for rows.Next() {
 		r := &models.ModelRoute{}
-		if err := rows.Scan(&r.ID, &r.DisplayName, &r.ChannelID, &r.UpstreamModel, &r.UpstreamName, &r.Priority, &r.Weight, &r.Enabled, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.DisplayName, &r.ChannelID, &r.UpstreamModel, &r.UpstreamName, &r.Priority, &r.Weight, &r.Enabled, &r.Custom, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -49,9 +49,9 @@ func ListRoutesForModel(db *sql.DB, displayName string) ([]*models.ModelRoute, e
 // CreateModelRoute 插入路由。
 func CreateModelRoute(db *sql.DB, r *models.ModelRoute) (int64, error) {
 	res, err := db.Exec(`
-		INSERT INTO model_routes (display_name, channel_id, upstream_model, upstream_name, priority, weight, enabled, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.DisplayName, r.ChannelID, r.UpstreamModel, r.UpstreamName, r.Priority, r.Weight, r.Enabled,
+		INSERT INTO model_routes (display_name, channel_id, upstream_model, upstream_name, priority, weight, enabled, custom, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.DisplayName, r.ChannelID, r.UpstreamModel, r.UpstreamName, r.Priority, r.Weight, r.Enabled, r.Custom,
 		models.Now(), models.Now())
 	if err != nil {
 		return 0, err
@@ -62,8 +62,8 @@ func CreateModelRoute(db *sql.DB, r *models.ModelRoute) (int64, error) {
 // UpdateModelRoute 更新路由。
 func UpdateModelRoute(db *sql.DB, r *models.ModelRoute) error {
 	res, err := db.Exec(`
-		UPDATE model_routes SET display_name=?, channel_id=?, upstream_model=?, upstream_name=?, priority=?, weight=?, enabled=?, updated_at=? WHERE id=?`,
-		r.DisplayName, r.ChannelID, r.UpstreamModel, r.UpstreamName, r.Priority, r.Weight, r.Enabled,
+		UPDATE model_routes SET display_name=?, channel_id=?, upstream_model=?, upstream_name=?, priority=?, weight=?, enabled=?, custom=?, updated_at=? WHERE id=?`,
+		r.DisplayName, r.ChannelID, r.UpstreamModel, r.UpstreamName, r.Priority, r.Weight, r.Enabled, r.Custom,
 		models.Now(), r.ID)
 	if err != nil {
 		return err
@@ -90,7 +90,7 @@ func DeleteModelRoute(db *sql.DB, id int64) error {
 func GetModelRoute(db *sql.DB, id int64) (*models.ModelRoute, error) {
 	row := db.QueryRow(`SELECT `+routeCols+` FROM model_routes WHERE id=?`, id)
 	r := &models.ModelRoute{}
-	err := row.Scan(&r.ID, &r.DisplayName, &r.ChannelID, &r.UpstreamModel, &r.UpstreamName, &r.Priority, &r.Weight, &r.Enabled, &r.CreatedAt, &r.UpdatedAt)
+	err := row.Scan(&r.ID, &r.DisplayName, &r.ChannelID, &r.UpstreamModel, &r.UpstreamName, &r.Priority, &r.Weight, &r.Enabled, &r.Custom, &r.CreatedAt, &r.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -103,6 +103,7 @@ func DeleteAutoBare(db *sql.DB, channelID int64, upstreamModel string) (int64, e
 	res, err := db.Exec(`
 		DELETE FROM model_routes
 		WHERE channel_id = ? AND upstream_model = ?
+		  AND custom = 0
 		  AND display_name = upstream_model AND display_name NOT LIKE '%/%'`,
 		channelID, upstreamModel)
 	if err != nil {
@@ -158,10 +159,8 @@ func RemoveStaleRoutes(db *sql.DB, channelID int64, validModels []string) (int64
 	res, err := db.Exec(`
 		DELETE FROM model_routes
 		WHERE channel_id = ?
-		  AND upstream_model NOT IN (`+placeholders+`)
-		  AND (display_name = upstream_model
-		       OR (INSTR(display_name, '/') > 0
-		           AND SUBSTR(display_name, INSTR(display_name, '/') + 1) = upstream_model))`, args...)
+		  AND custom = 0
+		  AND upstream_model NOT IN (`+placeholders+`)`, args...)
 	if err != nil {
 		return 0, err
 	}

@@ -40,7 +40,7 @@ cp .env.example .env           # set LGM_ADMIN_TOKEN
 docker compose up -d --build   # open http://localhost:3210
 ```
 
-Setup: sign in with the admin token, create a channel with its upstream API keys and (optionally) test it, then create one or more gateway tokens under **API KEY** for your clients.
+Setup: sign in with the admin token, create a channel with its upstream API keys and (optionally) test it, then create one or more gateway tokens under **API Key** for your clients.
 
 ```bash
 curl http://localhost:3210/v1/chat/completions \

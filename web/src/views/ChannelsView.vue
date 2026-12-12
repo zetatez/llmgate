@@ -159,12 +159,8 @@ const keysLoading = ref(false)
 // 明文只在复制时取一次，按 key id 缓存；列表里的 AK/SK 展示直接用后端返回的掩码
 const keySecrets = ref<Record<number, { key: string; ak: string; sk: string }>>({})
 
-// 渠道表固定 5 行：紧凑样式下行高 28px、表头 32px（见下方 .channel-table 规则）。
-// 5 行 + 表头 = 5 × 28 + 32 = 172px
-const CHANNEL_TABLE_H = 172
-
-// Keys 表同样固定 5 行：表头 32px + 5 × 28px = 172px
-const KEYS_TABLE_H = 172
+// 渠道表与 Keys 表不再固定行数：由 flex 布局平分「日志区之外」的垂直空间，
+// 表格高度 100% 由卡片 body 撑开，行数随窗口高度自动变化。
 
 const filteredKeys = computed(() => {
   const q = keyFilter.value.trim().toLowerCase()
@@ -346,7 +342,7 @@ onMounted(async () => {
         <el-card shadow="never" class="channel-card">
           <template #header>
             <div class="head">
-              <span class="dim">{{ list.length }} channel(s)</span>
+              <span class="dim">Channels</span>
               <div>
                 <el-button size="small" class="mr" :loading="clearing" :disabled="clearing" @click="clearCooldowns">
                   {{ clearing ? 'Clearing…' : 'Clear cooldowns' }}
@@ -369,7 +365,7 @@ onMounted(async () => {
             v-loading="loading"
             :data="list"
             size="small"
-            :height="CHANNEL_TABLE_H"
+            height="100%"
             class="channel-table"
             highlight-current-row
             empty-text="No channels yet"
@@ -426,16 +422,10 @@ onMounted(async () => {
             </div>
           </template>
 
-          <el-alert
-            v-if="selected.enabled !== 1"
-            type="warning"
-            :closable="false"
-            class="mb"
-            title="Channel disabled; its keys are unused."
-          />
+          
 
-          <!-- 行式表格：一次载入全部，表头冻结，固定 5 行后内部滚动 -->
-          <el-table v-loading="keysLoading" :data="filteredKeys" size="small" :height="KEYS_TABLE_H" row-key="id" class="keys-table" empty-text="No keys yet">
+          <!-- 行式表格：一次载入全部，表头冻结，随卡片高度内部滚动 -->
+          <el-table v-loading="keysLoading" :data="filteredKeys" size="small" height="100%" row-key="id" class="keys-table" empty-text="No keys yet">
             <el-table-column type="index" label="#" width="45" />
             <el-table-column label="Name" min-width="130" show-overflow-tooltip>
               <template #default="{ row }"><b :class="{ dim: !row.name }">{{ row.name || 'Unnamed' }}</b></template>
@@ -576,24 +566,28 @@ onMounted(async () => {
 <style scoped>
 .head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
 .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
-/* 上下布局：页面高度锁定为视口减去顶栏(32px)与 main 上下内边距(2×16px) = 64px */
-.channels-page { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - 64px); min-height: 520px; }
-.channels-main { flex: 0 0 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
-.channel-card { flex: 0 0 auto; }
-/* Keys 卡片自然高度（头部 + 工具栏 + 5 行表格），多余空间让给底部日志 */
-.keys-card { flex: 0 0 auto; display: flex; flex-direction: column; }
-.keys-card :deep(.el-card__body) { padding: 6px 10px; }
-.placeholder-card { flex: 0 0 auto; }
-/* 收紧两张卡片的头部/内边距与标题字号 */
+/* 上下布局：Channels 页由 AdminLayout 去掉 main 上下内边距，页面直接占满顶栏以下高度 */
+.channels-page { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - 32px); min-height: 520px; }
+/* 渠道区与 Keys 区平分「日志区之外」的全部剩余高度 */
+.channels-main { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.channel-card,
+.keys-card,
+.placeholder-card { flex: 1 1 0; min-height: 150px; display: flex; flex-direction: column; overflow: hidden; }
+/* 卡片 body 撑满卡片剩余高度，表格才能用 height=100% 填满 */
+.channel-card :deep(.el-card__body),
+.keys-card :deep(.el-card__body) { flex: 1 1 auto; min-height: 0; overflow: hidden; padding: 6px 10px; }
+/* Keys body 用纵向 flex，让可选提示条与表格自行分配剩余高度 */
+.keys-card :deep(.el-card__body) { display: flex; flex-direction: column; gap: 6px; }
+.keys-table { flex: 1 1 auto; min-height: 0; }
+/* 收紧两张卡片的头部与标题字号 */
 .channel-card :deep(.el-card__header),
-.keys-card :deep(.el-card__header),
-.channel-card :deep(.el-card__body) { padding: 6px 10px; }
+.keys-card :deep(.el-card__header) { padding: 6px 10px; }
 .channel-card .head,
 .keys-card .head { font-size: 11.5px; gap: 6px; }
 .keys-card .count { font-size: 10.5px; }
 .channel-card :deep(.el-tag),
 .keys-card :deep(.el-tag) { font-size: 9.5px; height: 18px; padding: 0 4px; }
-/* 渠道/Keys 表：11px 字号 + 紧凑行距；行高固定，保证渠道表正好 5 行 */
+/* 渠道/Keys 表：11px 字号 + 紧凑行距，行高随可用高度 */
 .channel-table :deep(.el-table),
 .keys-table :deep(.el-table) { font-size: 10.5px; }
 .channel-table :deep(.el-table .cell),
@@ -616,14 +610,15 @@ onMounted(async () => {
 @media (max-width: 900px) {
   .channels-page { height: auto; min-height: 0; }
   .channels-main { display: block; overflow: visible; }
-  .keys-card, .placeholder-card { display: block; margin-top: 12px; }
+  /* 窄屏取消平分布局：表格用固定高度，避免 height:100% 失去参照 */
+  .channel-card, .keys-card, .placeholder-card { height: 300px; margin-top: 12px; }
+  .channel-card:first-child { margin-top: 0; }
   .channels-logs { flex: 0 0 auto; height: 20vh; min-height: 140px; }
 }
 .tip { font-size: 11.5px; color: var(--ll-muted); margin-left: 8px; }
 .mt { margin-top: 12px; }
 .mr { margin-right: 8px; }
 .ml { margin-left: 6px; }
-.mb { margin-bottom: 10px; }
 .model-list { display: flex; flex-wrap: wrap; gap: 6px; max-height: 180px; overflow-y: auto; }
 .model-tag { background: var(--ll-soft); border-radius: 4px; padding: 2px 8px; font-size: 11.5px; color: var(--ll-muted); }
 .dim { color: var(--ll-muted); font-weight: normal; }

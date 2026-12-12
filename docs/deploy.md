@@ -41,10 +41,10 @@ curl -o /dev/null -w '%{http_code}\n' http://<服务器IP>:3210/   # → 200（�
 1. 浏览器打开 `http://<服务器IP>:3210`，用 `LGM_ADMIN_TOKEN` 登录管理后台
 2. **Channels**：新建上游渠道（Base URL + 适配器），在渠道下录入上游 API Key
 3. **Model Routes**：把对外模型名绑定渠道（也可点 **Sync All Routes** 自动拉取）
-4. **API KEY**：创建 `sk-` 网关令牌（可建多个供不同客户端使用，支持过期与轮换）
+4. **API Key**：创建 `sk-` 网关令牌（可建多个供不同客户端使用，支持过期与轮换）
 5. 在任意 OpenAI 兼容客户端中配置：
    - **Base URL**: `http://<服务器IP>:3210/v1`
-   - **API Key**: 在 **API KEY** 页面创建的 `sk-xxx`
+   - **API Key**: 在 **API Key** 页面创建的 `sk-xxx`
 
 > 单用户模式：没有用户账号与用户门户；所有渠道、Key、路由与令牌均为全局，由管理员统一维护。
 

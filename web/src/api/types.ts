@@ -46,6 +46,7 @@ export interface ModelRoute {
   priority: number
   weight: number
   enabled: number
+  custom: number
 }
 
 /** 网关消费令牌（sk-xxx）：管理员可维护多个，均为全局。 */

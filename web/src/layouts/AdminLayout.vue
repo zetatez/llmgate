@@ -11,7 +11,7 @@ const menus = [
   { path: '/dashboard', label: 'Overview', icon: 'Odometer' },
   { path: '/channels', label: 'Channels', icon: 'Connection' },
   { path: '/model-routes', label: 'Routes', icon: 'Share' },
-  { path: '/tokens', label: 'API KEY', icon: 'Key' },
+  { path: '/tokens', label: 'API Key', icon: 'Key' },
   { path: '/logs', label: 'Logs', icon: 'Document' },
   { path: '/settings', label: 'Settings', icon: 'Setting' },
 ]
@@ -41,7 +41,7 @@ async function logout() {
         </el-button>
       </div>
     </header>
-    <main class="main">
+    <main class="main" :class="{ 'main-flush': route.name === 'channels' }">
       <div class="page">
         <router-view v-slot="{ Component }">
           <transition name="fade" mode="out-in">
@@ -137,6 +137,11 @@ async function logout() {
   flex: 1;
   padding: 16px 24px;
   background: var(--ll-bg);
+}
+/* Channels 页需要占满主区域高度：去掉上下内边距（保留左右） */
+.main.main-flush {
+  padding-top: 0;
+  padding-bottom: 0;
 }
 .page {
   width: 100%;
