@@ -537,11 +537,13 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .stat-card {
+  height: 100%;
   margin-bottom: 6px;
 }
-/* 扁平 KPI：收紧卡片内边距，数值与 today 同排一行 */
+/* 扁平 KPI：收紧卡片内边距；数值与 today 固定两行，避免宽度不同导致高度参差 */
 .stat-card :deep(.el-card__body) {
   padding: 6px 10px;
+  height: 100%;
 }
 .stat-row {
   display: flex;
@@ -560,9 +562,9 @@ onBeforeUnmount(() => {
 }
 .stat-meta {
   display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 2px 6px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
   min-width: 0;
   overflow: hidden;
 }

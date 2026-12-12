@@ -185,7 +185,7 @@ onMounted(load)
 
 <style scoped>
 .head { display: flex; justify-content: space-between; align-items: center; }
-.mb { margin-bottom: 10px; }
+.mb { margin-bottom: 8px; }
 .dim { color: var(--ll-muted); }
 .tip { font-size: 11.5px; color: var(--ll-muted); margin-left: 8px; }
 .token-row { display: flex; align-items: center; gap: 8px; }

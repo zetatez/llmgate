@@ -486,14 +486,14 @@ onMounted(load)
 /* 视口锁定：视口减去顶栏(32px)与 .main 上下内边距(2×16px) = 64px */
 .routes-page { display: flex; flex-direction: column; height: calc(100vh - 64px); min-height: 560px; }
 .route-card { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.route-card :deep(.el-card__body) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0 12px 10px; }
+.route-card :deep(.el-card__body) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0 10px 8px; }
 .route-tabs { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.route-tabs :deep(.el-tabs__header) { margin: 0 0 10px; flex-shrink: 0; }
+.route-tabs :deep(.el-tabs__header) { margin: 0 0 6px; flex-shrink: 0; }
 .route-tabs :deep(.el-tabs__content) { flex: 1 1 auto; min-height: 0; }
 .route-tabs :deep(.el-tab-pane) { height: 100%; display: flex; flex-direction: column; }
 /* 表格撑满卡片剩余空间并内部滚动；工具栏/提示/分页保持固定高度 */
 .table-wrap { flex: 1 1 auto; min-height: 0; overflow: hidden; }
-.tab-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; flex-shrink: 0; }
+.tab-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; flex-shrink: 0; }
 .tab-toolbar.end { justify-content: flex-end; }
 
 .route-tabs .el-alert, .route-tabs .pager,
@@ -507,10 +507,10 @@ onMounted(load)
 .mr { margin-right: 8px; }
 .mt { margin-top: 8px; }
 .tip { font-size: 11.5px; color: var(--ll-muted); margin-left: 8px; }
-.inner-table { margin: 4px 16px 0; }
+.inner-table { margin: 2px 14px 0; }
 .row-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .row-line .el-select { flex-shrink: 0; }
 .row-block { margin-bottom: 10px; }
-.tip-line { font-size: 11.5px; color: var(--ll-muted); margin: 12px 4px 0; line-height: 1.4; }
-.pager { display: flex; justify-content: flex-end; margin-top: 12px; }
+.tip-line { font-size: 11.5px; color: var(--ll-muted); margin: 8px 4px 0; line-height: 1.35; }
+.pager { display: flex; justify-content: flex-end; margin-top: 8px; }
 </style>

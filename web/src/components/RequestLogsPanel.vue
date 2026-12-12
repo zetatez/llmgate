@@ -234,7 +234,7 @@ onMounted(async () => {
 .panel-title {
   font-weight: 600;
   color: var(--ll-ink);
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 /* 窄栏标题行：标题 + 行内动作，高度不随按钮变化 */
 .panel-head {
@@ -262,10 +262,10 @@ onMounted(async () => {
 .pager {
   display: flex;
   justify-content: flex-end;
-  margin-top: 12px;
+  margin-top: 8px;
 }
 .log-table :deep(.el-table .cell) {
-  line-height: 1.25;
+  line-height: 1.2;
 }
 /* 每条日志只占一行：超长错误信息截断，完整内容由 tooltip 展示 */
 .error-cell {

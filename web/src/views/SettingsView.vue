@@ -170,7 +170,7 @@ onMounted(load)
 <style scoped>
 .settings {
   display: flex;
-  gap: 24px;
+  gap: 16px;
   align-items: flex-start;
 }
 .nav {
@@ -182,8 +182,8 @@ onMounted(load)
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 8px 10px;
+  gap: 8px;
+  padding: 6px 10px;
   border-radius: 8px;
   color: var(--ll-muted);
   font-size: 12px;
@@ -209,7 +209,7 @@ onMounted(load)
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 16px;
+  margin-bottom: 10px;
 }
 .page-title {
   margin: 0;
@@ -218,7 +218,7 @@ onMounted(load)
   color: var(--ll-ink);
 }
 .page-sub {
-  margin: 4px 0 0;
+  margin: 2px 0 0;
   font-size: 12px;
   color: var(--ll-muted);
 }
@@ -227,7 +227,7 @@ onMounted(load)
   align-items: center;
   justify-content: space-between;
   gap: 24px;
-  padding: 14px 0;
+  padding: 10px 0;
   border-top: 1px solid var(--ll-border);
 }
 .row:first-of-type {
@@ -251,8 +251,8 @@ onMounted(load)
 .row-desc {
   font-size: 12px;
   color: var(--ll-muted);
-  margin-top: 3px;
-  line-height: 1.35;
+  margin-top: 2px;
+  line-height: 1.3;
 }
 .row-control {
   flex-shrink: 0;
@@ -264,7 +264,7 @@ onMounted(load)
   max-width: 340px;
 }
 .mt {
-  margin-top: 12px;
+  margin-top: 8px;
 }
 .tip {
   font-size: 11.5px;
