@@ -27,10 +27,10 @@ type App struct {
 }
 
 // New 创建 App。管理令牌策略：
-//   - 环境变量 LGM_ADMIN_TOKEN 始终优先，每次启动都会覆盖库内 admin_token_hash；
-//   - 未提供环境变量时，首次启动自动生成并打印一次。
+//   - 配置文件 admin_token 始终优先，每次启动都会覆盖库内 admin_token_hash；
+//   - 未配置 admin_token 时，首次启动自动生成并打印一次。
 //
-// 同时初始化 API Key 加密器（种子来自 env 或自动生成并持久化到 settings）。
+// 同时初始化 API Key 加密器（种子来自配置文件 encrypt_seed 或自动生成）。
 func New(cfg *config.Config, db *sql.DB) (*App, error) {
 	a := &App{Cfg: cfg, DB: db}
 
@@ -40,7 +40,7 @@ func New(cfg *config.Config, db *sql.DB) (*App, error) {
 	}
 	token := cfg.AdminToken
 	if token == "" {
-		// 无环境变量：仅当库内无令牌时才生成（保持既有登录）
+		// 未配置 admin_token：仅当库内无令牌时才生成（保持既有登录）
 		if hash == "" {
 			token, err = GenSecret(24)
 			if err != nil {
@@ -48,7 +48,7 @@ func New(cfg *config.Config, db *sql.DB) (*App, error) {
 			}
 			fmt.Println("==================================================")
 			fmt.Printf("  首次启动：管理员令牌 = %s\n", token)
-			fmt.Println("  请立即保存，写入 LGM_ADMIN_TOKEN 环境变量")
+			fmt.Println("  请立即保存，写入 config.yaml 的 admin_token")
 			fmt.Println("==================================================")
 		}
 	}
@@ -65,8 +65,8 @@ func New(cfg *config.Config, db *sql.DB) (*App, error) {
 		}
 	}
 
-	// 加密种子：优先 env，其次兼容读取旧库遗留值（不再写入数据库）。
-	// 若两者都没有，则自动生成一次并打印（请立即写入 .env 的 LGM_ENCRYPT_SEED，
+	// 加密种子：优先配置文件，其次兼容读取旧库遗留值（不再写入数据库）。
+	// 若两者都没有，则自动生成一次并打印（请立即写入 config.yaml 的 encrypt_seed，
 	// 否则重启后会生成新种子，既有加密数据将无法解密）。
 	legacySeed, err := a.GetSetting("encrypt_seed")
 	if err != nil {
@@ -76,7 +76,7 @@ func New(cfg *config.Config, db *sql.DB) (*App, error) {
 	if master == "" {
 		if legacySeed != "" {
 			master = legacySeed
-			fmt.Println("[encrypt seed] 沿用数据库遗留的加密种子（新版本不再落库）；建议将 LGM_ENCRYPT_SEED 写入 .env，并从 settings 清除 encrypt_seed")
+			fmt.Println("[encrypt seed] 沿用数据库遗留的加密种子（新版本不再落库）；建议将 encrypt_seed 写入 config.yaml，并从 settings 清除 encrypt_seed")
 		} else {
 			gen, gerr := GenSecret(32)
 			if gerr != nil {
@@ -84,8 +84,8 @@ func New(cfg *config.Config, db *sql.DB) (*App, error) {
 			}
 			master = gen
 			fmt.Println("==================================================")
-			fmt.Println("  首次启动：API Key 加密种子（不再落库，请立即写入 .env）")
-			fmt.Printf("  LGM_ENCRYPT_SEED=%s\n", master)
+			fmt.Println("  首次启动：API Key 加密种子（不再落库，请立即写入 config.yaml）")
+			fmt.Printf("  encrypt_seed: %s\n", master)
 			fmt.Println("==================================================")
 		}
 	}

@@ -36,7 +36,7 @@ flowchart LR
 ## Deploy
 
 ```bash
-cp .env.example .env           # set LGM_ADMIN_TOKEN
+cp config.example.yaml config.yaml   # set admin_token and encrypt_seed
 docker compose up -d --build   # open http://localhost:3210
 ```
 
@@ -121,7 +121,9 @@ Upstream support is required for each endpoint; if a provider only offers chat-b
 
 ## Configuration
 
-Main environment variables are documented in [`.env.example`](.env.example) (`LGM_ADMIN_TOKEN`, `LGM_HTTP_ADDR`, `LGM_PROXY`, ...). Circuit-breaker parameters can be tuned in the admin Settings.
+All settings live in `config.yaml` at the repository root (mounted read‑only as `/app/config.yaml` in Docker; the binary reads it via `-config /app/config.yaml`, default `config.yaml`). Copy [`config.example.yaml`](config.example.yaml) to `config.yaml` and fill it in — the real file is git‑ignored because it holds secrets, and must be readable by the container user (uid 10001, e.g. `chmod 644 config.yaml`).
+
+Keys: `http_addr`, `db_path`, `admin_token`, `encrypt_seed`, `gateway_prefix`, `log_level`, `tz`, `proxy`, `trusted_proxies`, `session_ttl_hours`, `shutdown_grace`. `encrypt_seed` must stay unchanged once data exists, otherwise existing channel keys can no longer be decrypted. Apply changes with `make restart`. Circuit-breaker parameters can be tuned in the admin Settings.
 
 ## Docs
 

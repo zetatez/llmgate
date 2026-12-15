@@ -47,7 +47,7 @@ LLMGATE 内部还提供 /api/admin/* 管理 API + Vue 管理后台(静态资源�
  | Key 加密 | AES-256-GCM，种子存 `settings` 表，可用环境变量覆盖                                                         |
  | 前端     | Vue 3 + Vite + TypeScript + Element Plus + ECharts + Pinia + Vue Router                                     |
  | 部署     | 单 Dockerfile 多阶段构建（前端产物 embed 进 Go 二进制或同一镜像 Nginx 托管），docker-compose 挂数据卷       |
- | 配置     | `.env`：管理员令牌、SQLite 路径、监听端口、加密种子                                                         |
+ | 配置     | `config.yaml`（根目录，`-config` 可指定路径）：监听地址、SQLite 路径、管理员令牌、加密种子等（示例见 `config.example.yaml`） |
 
 ## 4. 目录结构
 
@@ -201,7 +201,7 @@ llmgate/
  | GET     | `/api/admin/logs/usage/*`      | 聚合统计（按天/模型/渠道）                     |
  | GET/PUT | `/api/admin/settings`          | 全局设置（超时、熔断、拉取等）                 |
 
-管理端鉴权：`admin_token`（`.env` 注入 / 首次启动打印）换服务端会话（httpOnly Cookie，可吊销）。
+管理端鉴权：`admin_token`（`config.yaml` 提供 / 留空时首次启动打印）换服务端会话（httpOnly Cookie，可吊销）。
 
 ## 8. 前端页面
 
@@ -222,15 +222,14 @@ llmgate/
 services:
   llmgate:
     build: .
-    ports: ["3210:3210"]
-    environment:
-      - LGM_ADMIN_TOKEN=${LGM_ADMIN_TOKEN}
-      - LGM_ENCRYPT_SEED=${LGM_ENCRYPT_SEED}
-      - LGM_DB_PATH=/data/llmgate.db
+    network_mode: host          # 直接监听 config.yaml 的 http_addr（默认 :3210）
     volumes:
+      - ./config.yaml:/app/config.yaml:ro
       - ./data:/data
     restart: unless-stopped
 ```
+
+配置全部来自挂载的 `config.yaml`（容器以 `-config /app/config.yaml` 启动，镜像内不打包真实配置）；文件须对容器内 uid 10001 可读（如 `chmod 644 config.yaml`）。改配置后用 `make restart` 生效。
 
 ## 10. 实施路线
 

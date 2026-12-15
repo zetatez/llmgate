@@ -96,7 +96,7 @@ async function onSubmit() {
 .login-card {
   width: 400px;
   border-radius: 16px;
-  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.12);
   position: relative;
   z-index: 1;
 }

@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"log"
 	"net/http"
 	"os"
@@ -30,18 +31,21 @@ import (
 )
 
 func main() {
-	cfg, err := config.Load()
+	configPath := flag.String("config", config.DefaultPath, "path to config.yaml")
+	flag.Parse()
+
+	cfg, err := config.Load(*configPath)
 	if err != nil {
 		log.Fatalf("load config: %v", err)
 	}
 
-	// 设置应用时区（SQLite 'localtime' 依赖进程 TZ 环境变量，需与 LGM_TZ 保持一致）
+	// 设置应用时区（SQLite 'localtime' 依赖进程 TZ 环境变量，需与配置的 tz 保持一致）
 	if loc, err := time.LoadLocation(cfg.TZ); err == nil {
 		_ = os.Setenv("TZ", cfg.TZ)
 		time.Local = loc
 		log.Printf("timezone: %s", cfg.TZ)
 	} else {
-		log.Printf("warn: invalid LGM_TZ=%q: %v", cfg.TZ, err)
+		log.Printf("warn: invalid tz %q: %v", cfg.TZ, err)
 	}
 
 	// 上游出站代理（socks5/http），用于绕过网络过滤
@@ -163,7 +167,7 @@ func main() {
 	// 优雅停机：收到 SIGTERM/SIGINT 后不再接收新请求，等待在途请求（含长流式）自然结束，
 	// 而不是掐断；健康流靠各自「空闲超时」兜底。grace 秒后仍未排空则强关（应小于 docker
 	// compose 的 stop_grace_period，避免被 docker 抢先 SIGKILL）。
-	grace := shutdownGraceSec()
+	grace := cfg.ShutdownGrace
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
@@ -175,18 +179,6 @@ func main() {
 		_ = srv.Close()
 	}
 	log.Println("server stopped")
-}
-
-// shutdownGraceSec 停机等待秒数：默认 280（小于 compose 的 stop_grace_period 300s），
-// 可通过 LGM_SHUTDOWN_GRACE 覆盖。
-func shutdownGraceSec() int {
-	n := 280
-	if v := os.Getenv("LGM_SHUTDOWN_GRACE"); v != "" {
-		if x, err := strconv.Atoi(v); err == nil && x > 0 {
-			n = x
-		}
-	}
-	return n
 }
 
 // applyPenaltyTuning 用 settings 里的熔断参数覆盖共享 Penalizer 的默认值。

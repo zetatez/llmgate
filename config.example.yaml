@@ -1,0 +1,38 @@
+# llmgate 配置示例：cp config.example.yaml config.yaml 后按需修改。
+# 真实配置 config.yaml 含密钥，已在 .gitignore / .dockerignore 中排除，请勿提交。
+# 所有键均为必填项（留空则使用下面的默认值）；未知键会被拒绝启动。
+
+# HTTP 监听地址。容器内默认 ":3210"；本地 dev 用 ":8080" 以匹配 vite 代理。
+http_addr: ":3210"
+
+# SQLite 数据库路径。Docker 内固定为 /data/llmgate.db（挂载 ./data:/data）。
+db_path: ./data/llmgate.db
+
+# 管理端访问令牌（每次启动生效）。用 openssl rand -hex 24 生成；改后重启即用新令牌登录。
+admin_token: change-me
+
+# API Key 加密种子（32 字节 hex 或任意强口令）。务必与既有数据保持一致——
+# 换值后既有渠道 Key 将无法解密。用 openssl rand -hex 32 生成并妥善保存。
+encrypt_seed: change-me
+
+# 开放网关前缀，默认 "/"（即 /v1/chat/completions）。
+gateway_prefix: /
+
+# gin 日志模式：debug / release。
+log_level: release
+
+# 应用时区（仪表盘“今日”统计 + SQLite localtime），默认 Asia/Shanghai。
+tz: Asia/Shanghai
+
+# 上游出站代理（绕过网络过滤）：socks5:// / socks5h:// / http:// / https://；直连留空。
+proxy: ""
+
+# 受信反向代理（IP/CIDR 列表）。留空 = 不信任任何代理，客户端 IP 取 TCP 对端。
+# 放在 Nginx/Caddy 后面时填写代理地址，例如 ["127.0.0.1"]。
+trusted_proxies: []
+
+# 会话有效期（小时），默认 720 = 30 天（管理员与用户登录会话）。
+session_ttl_hours: 720
+
+# 优雅停机等待秒数，默认 280。容器 stop_grace_period 应大于该值。
+shutdown_grace: 280

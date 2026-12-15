@@ -187,8 +187,8 @@ function renderHourChart() {
       valueFormatter: (v: any) => humanNum(v) + ' token',
     },
     grid: { left: 56, right: 16, top: 16, bottom: 26 },
-    xAxis: { type: 'category', data: hours.map((h) => h.hour), axisTick: { show: false }, axisLine: { lineStyle: { color: '#2a2c33' } }, axisLabel: { color: '#8b909c', interval: 2 } },
-    yAxis: { type: 'value', axisLabel: { formatter: (v: number) => humanNum(v), color: '#8b909c' }, splitLine: { lineStyle: { color: '#23252c' } } },
+    xAxis: { type: 'category', data: hours.map((h) => h.hour), axisTick: { show: false }, axisLine: { lineStyle: { color: '#dfe3ea' } }, axisLabel: { color: '#5b6472', interval: 2 } },
+    yAxis: { type: 'value', axisLabel: { formatter: (v: number) => humanNum(v), color: '#5b6472' }, splitLine: { lineStyle: { color: '#eef0f4' } } },
     series: [{
       type: 'bar',
       barMaxWidth: 14,
@@ -234,10 +234,10 @@ function renderChart() {
         return html
       },
     },
-    legend: { type: 'scroll', top: 0, left: 0, right: 0, icon: 'roundRect', itemWidth: 10, itemHeight: 10, itemGap: 12, textStyle: { color: '#8b909c', fontSize: 11 } },
+    legend: { type: 'scroll', top: 0, left: 0, right: 0, icon: 'roundRect', itemWidth: 10, itemHeight: 10, itemGap: 12, textStyle: { color: '#5b6472', fontSize: 11 } },
     grid: { left: 48, right: 20, top: 40, bottom: 26 },
-    xAxis: { type: 'category', boundaryGap: false, data: daysLabel, axisTick: { show: false }, axisLine: { lineStyle: { color: '#2a2c33' } }, axisLabel: { color: '#8b909c' } },
-    yAxis: { type: 'value', axisLabel: { formatter: (v: number) => humanNum(v), color: '#8b909c' }, splitLine: { lineStyle: { color: '#23252c' } } },
+    xAxis: { type: 'category', boundaryGap: false, data: daysLabel, axisTick: { show: false }, axisLine: { lineStyle: { color: '#dfe3ea' } }, axisLabel: { color: '#5b6472' } },
+    yAxis: { type: 'value', axisLabel: { formatter: (v: number) => humanNum(v), color: '#5b6472' }, splitLine: { lineStyle: { color: '#eef0f4' } } },
     series: [
       ...topModelsArr.map((m, i) => ({
         name: m,
@@ -285,10 +285,10 @@ function renderDailyStack(
         return html + `<b>Total: ${humanNum(total)}</b>`
       },
     },
-    legend: { type: 'scroll', top: 0, left: 0, right: 0, icon: 'roundRect', itemWidth: 10, itemHeight: 10, itemGap: 12, textStyle: { color: '#8b909c', fontSize: 11 } },
+    legend: { type: 'scroll', top: 0, left: 0, right: 0, icon: 'roundRect', itemWidth: 10, itemHeight: 10, itemGap: 12, textStyle: { color: '#5b6472', fontSize: 11 } },
     grid: { left: 48, right: 12, top: 34, bottom: 26 },
-    xAxis: { type: 'category', data: dates, axisTick: { show: false }, axisLine: { lineStyle: { color: '#2a2c33' } }, axisLabel: { color: '#8b909c', interval: dates.length <= 10 ? 0 : ('auto' as const), formatter: (v: string) => v.slice(5) } },
-    yAxis: { type: 'value', axisLabel: { formatter: (v: number) => humanNum(v), color: '#8b909c' }, splitLine: { lineStyle: { color: '#23252c' } } },
+    xAxis: { type: 'category', data: dates, axisTick: { show: false }, axisLine: { lineStyle: { color: '#dfe3ea' } }, axisLabel: { color: '#5b6472', interval: dates.length <= 10 ? 0 : ('auto' as const), formatter: (v: string) => v.slice(5) } },
+    yAxis: { type: 'value', axisLabel: { formatter: (v: number) => humanNum(v), color: '#5b6472' }, splitLine: { lineStyle: { color: '#eef0f4' } } },
     series: names.map((name, i) => ({
       name,
       type: 'bar',

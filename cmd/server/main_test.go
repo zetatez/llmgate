@@ -1,26 +1,47 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
 
-func TestShutdownGraceSec(t *testing.T) {
-	// 未设置 → 默认 280
-	t.Setenv("LGM_SHUTDOWN_GRACE", "")
-	if got := shutdownGraceSec(); got != 280 {
-		t.Fatalf("default = %d want 280", got)
+	"llmgate/internal/config"
+)
+
+func TestShutdownGraceFromConfig(t *testing.T) {
+	// 默认 280（字段省略时）
+	cfg := config.Default()
+	if cfg.ShutdownGrace != 280 {
+		t.Fatalf("default ShutdownGrace = %d, want 280", cfg.ShutdownGrace)
 	}
-	// 显式设置
-	t.Setenv("LGM_SHUTDOWN_GRACE", "5")
-	if got := shutdownGraceSec(); got != 5 {
-		t.Fatalf("explicit = %d want 5", got)
+}
+
+func TestShutdownGraceLoadedFromYAML(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(p, []byte("shutdown_grace: 5\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	// 非法值 → 回落默认
-	t.Setenv("LGM_SHUTDOWN_GRACE", "abc")
-	if got := shutdownGraceSec(); got != 280 {
-		t.Fatalf("invalid = %d want 280", got)
+	cfg, err := config.Load(p)
+	if err != nil {
+		t.Fatalf("load: %v", err)
 	}
-	// 非正数 → 回落默认
-	t.Setenv("LGM_SHUTDOWN_GRACE", "0")
-	if got := shutdownGraceSec(); got != 280 {
-		t.Fatalf("zero = %d want 280", got)
+	if cfg.ShutdownGrace != 5 {
+		t.Fatalf("ShutdownGrace = %d, want 5", cfg.ShutdownGrace)
+	}
+}
+
+func TestShutdownGraceInvalidFallsBack(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(p, []byte("shutdown_grace: 0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(p)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.ShutdownGrace != 280 {
+		t.Fatalf("ShutdownGrace = %d, want default 280", cfg.ShutdownGrace)
 	}
 }
