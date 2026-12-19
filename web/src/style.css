@@ -44,55 +44,6 @@
   color-scheme: light;
 }
 
-/* 深色主题（可选，默认不启用）：需在 html 上手动加 .dark 类 */
-html.dark {
-  --el-bg-color: #17181c;
-  --el-bg-color-overlay: #1d1e23;
-  --el-bg-color-page: #0e0f12;
-  --el-fill-color-blank: #17181c;
-  --el-fill-color: #23252c;
-  --el-fill-color-light: #202229;
-  --el-fill-color-lighter: #1c1e24;
-  --el-fill-color-extra-light: #191b20;
-  --el-fill-color-dark: #2a2c33;
-  --el-border-color: #2a2d34;
-  --el-border-color-light: #262930;
-  --el-border-color-lighter: #23262c;
-  --el-border-color-extra-light: #1f2228;
-  --el-border-color-hover: #34383f;
-  --el-table-border-color: #272a31;
-  --el-text-color-primary: #f2f4f8;
-  --el-text-color-regular: #e3e7ee;
-  --el-text-color-secondary: #c2c8d2;
-  --el-text-color-placeholder: #9aa1ad;
-  --el-text-color-disabled: #7d838f;
-  --el-table-header-bg-color: #202229;
-  --el-table-header-text-color: #a8aebc;
-  --el-table-tr-bg-color: #17181c;
-  --el-table-row-hover-bg-color: #1d1f25;
-  --el-mask-color: rgba(0, 0, 0, 0.6);
-
-  --el-color-primary: #a8aebc;
-  --el-color-primary-light-3: #8a90a0;
-  --el-color-primary-light-5: #6e7482;
-  --el-color-primary-light-7: #4a4f5a;
-  --el-color-primary-light-8: #383c45;
-  --el-color-primary-light-9: #262a31;
-  --el-color-primary-dark-2: #c3c7d1;
-  --ll-on-primary: #17181c;
-  --ll-on-primary-soft: #e6e8ee;
-
-  --ll-bg: #0e0f12;
-  --ll-card: #17181c;
-  --ll-soft: #202229;
-  --ll-border: #2a2d34;
-  --ll-hover: #1d1f25;
-  --ll-ink: #f2f4f8;
-  --ll-muted: #c2c8d2;
-
-  color-scheme: dark;
-}
-
 * {
   box-sizing: border-box;
 }
